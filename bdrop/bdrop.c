@@ -101,6 +101,10 @@ typedef struct {
     u32   idle;           /* hooked frames since the last backdrop draw (an unload waits for 4) */
     u32   unloads;        /* debug: block sets unloaded */
     u32   loads;          /* debug: clumps read into the heap */
+    /* ---- 2026-12-06: fog on the backdrop (Malebolge, user: "the fog does not reach the 3D object") ---- */
+    float fogp;           /* != 0 and fog on (nofog 0): camera fog start plane for our draw only (put back after) */
+    /* ---- 2026-12-06: backdrop always behind the map (Malebolge 3F, user: a block clipped through a long corridor) ---- */
+    float zsh;            /* > 1.5: backdrop depth band top: z = (zsh - 1) * ZB_D / w + 1 for our draw only (put back after) */
 } Ctl;
 typedef char ctl_fits[sizeof(Ctl) <= 0x800u ? 1 : -1];   /* Job at CTL + 0x800 */
 #define C ((Ctl *)BD_CTL)
@@ -225,6 +229,7 @@ static void render(u32 cl, u32 bright, u32 mask) {
     }
 }
 
+#define ZB_D 2500.0f                       /* backdrop parts nearer than this may rise over the band top */
 static void draw(void) {
     Ctl *c = C;
     /* the field's model draws (0x001B3E50) take the camera from 0x00198590 and wrap every draw in
@@ -246,6 +251,11 @@ static void draw(void) {
     u32 save_cam = RD32(RW_CURCAM), save_world = RD32(RW_CURCAM + 4);
     if (!ptr_ok(save_world)) return;
     u32 own = save_cam != cam;                    /* camera not already begun by "3D Draw Begin" */
+    /* fog start for our draw (Malebolge): the map fogs 2000 -> far 3000; with our 12 K far the same start left the
+       backdrop ~25 % fogged. A lower start (negative = before the eye) thickens it; the begin below takes it */
+    float fog_save = RDF(cam + 0x88);
+    u32 fog_set = !c->nofog && c->fogp != 0.0f && c->fogp > -1e6f && c->fogp < 1e6f;
+    if (fog_set) { RDF(cam + 0x88) = c->fogp; own = 1; }
     if (c->far > 100.0f && c->far < 1e6f && RDF(cam + 0x84) != c->far) {
         /* RwCameraSetFarClipPlane (0x004C9DB0) = write +0x84, recompute (0x004C89A0); its float arg is in $f12
            (EE ABI), so do its two steps here. Re-begin so this draw already uses the new projection. */
@@ -253,7 +263,20 @@ static void draw(void) {
         ((void (*)(u32))RW_CAMERA_RECALC)(cam);
         own = 1;
     }
-    if (own && !((u32 (*)(u32))RW_CAMERA_BEGIN)(cam)) return;
+    /* depth: RW z = zScale / w + zShift (cam +0x8C / +0x90). The map (near 5, far 3000) spans ~88.6 (far) .. 65611;
+       our 12 K far puts 3.5-12 K at 88.6-155 = map pixels past ~1.9 K lost the z test to the blocks. zsh -87 moves
+       the whole backdrop to ~1.6-68, under every map pixel, with the same depth steps among its own parts */
+    /* build 2 (live sweep): an offset alone wrapped faces past the far plane below 0 = drawn in FRONT of everything.
+       Now both fields: z = A / w + 1 never goes under 1 however far a face reaches, and everything past ZB_D stays
+       under zsh (86 < the map's ~88.6 at its far plane) */
+    float zs_save = RDF(cam + 0x90), zk_save = RDF(cam + 0x8C);
+    u32 zs_set = c->zsh > 1.5f && c->zsh < 60000.0f;
+    if (zs_set) { RDF(cam + 0x8C) = (c->zsh - 1.0f) * ZB_D; RDF(cam + 0x90) = 1.0f; own = 1; }
+    if (own && !((u32 (*)(u32))RW_CAMERA_BEGIN)(cam)) {
+        if (zs_set) { RDF(cam + 0x90) = zs_save; RDF(cam + 0x8C) = zk_save; }
+        if (fog_set) RDF(cam + 0x88) = fog_save;
+        return;
+    }
     float px, py, pz;
     c->dbg[0] = cam; c->dbg[3]++;
     if (c->follow) { px = RDF(cf + 0x80); py = RDF(cf + 0x84); pz = RDF(cf + 0x88); }
@@ -324,6 +347,8 @@ static void draw(void) {
         ((u32 (*)(u32, u32))rs)(8u, 1u);
     }
     if (own) ((u32 (*)(u32))RW_CAMERA_END)(cam);
+    if (fog_set) RDF(cam + 0x88) = fog_save;
+    if (zs_set) { RDF(cam + 0x90) = zs_save; RDF(cam + 0x8C) = zk_save; }
     RD32(RW_CURCAM) = save_cam; RD32(RW_CURCAM + 4) = save_world;
 }
 
@@ -486,6 +511,9 @@ static void write_look(Ctl *c, u32 k, const char *name, const float *r, const fl
     if (str_eq(name, "M224_011.RMD", 0)) c->cscale[k] = 0.6f;
     /* LOOK: Adamah spiral at 6.2-18.7 K, the outer pieces past the far clip: 0.6 (user chose it live 2026-11-24) */
     if (str_eq(name, "M226_001.RMD", 0)) c->cscale[k] = 0.6f;
+    /* LOOK: Malebolge (Abyss 41, 2026-12-06): the game's fog on the backdrop (user: blocks too crisp in the pink
+       haze), thickened: start -6000 with our 12 K far = ~60 % at 5 K. Set back to off on a block change */
+    if (str_eq(name, "M241_002.RMD", 0)) { c->nofog = 0u; c->fogp = -6000.0f; c->zsh = 86.0f; }
     /* Thebel look (tools/bdrop.py DEFAULTS, user 2026-11-07), by name since 2026-11-22: after an Arqa-first boot the
        Thebel clumps are appended into later slots (they were set on slots 0/1 by the Thebel boot only) */
     if (str_eq(name, "m251_004.RMD", 0)) { c->cysc[k] = 1.5f; c->cyoff[k] = 775.0f; c->bright[k] = 80u; }
@@ -570,9 +598,13 @@ static const char *const N223[1] = { "M223_011.RMD" };   /* Yabbashah: stage 223
 static const char *const N224[1] = { "M224_011.RMD" };   /* Tziah, Harabah, Adamah: stage ids UNCONFIRMED */
 static const char *const N225[1] = { "M225_011.RMD" };
 static const char *const N226[1] = { "M226_001.RMD" };
+/* The Answer, Abyss of Time (2026-12-06): Malebolge (field 41) battles on stage 241 (confirmed live). M241_002 = the
+   f241_check01 ring (UV scroll, fpcam BS_DEF) + tile blocks; M241_001 (floor light) and the arena world left out */
+static const char *const N241[1] = { "M241_002.RMD" };
 typedef struct { u32 stage, n; const char *const *names; } Stage;   /* names[0] = the clump drawn whole */
-static const Stage STG[6] = { { 251u, 7u, N251 }, { 222u, 1u, N222 }, { 223u, 1u, N223 },
-                              { 224u, 1u, N224 }, { 225u, 1u, N225 }, { 226u, 1u, N226 } };
+#define NSTG 7u
+static const Stage STG[NSTG] = { { 251u, 7u, N251 }, { 222u, 1u, N222 }, { 223u, 1u, N223 },
+                                 { 224u, 1u, N224 }, { 225u, 1u, N225 }, { 226u, 1u, N226 }, { 241u, 1u, N241 } };
 
 static int gb_idle(void) { return RD32(GB_STATE) != 0x31534247u || RD32(GB_STATE + 8u) == 0u; }
 
@@ -669,6 +701,7 @@ static void unload_all(Ctl *c) {
     for (u32 i = 0; i < NCL; i++) { c->clump[i] = 0; c->dict2[i] = 0; c->rmd_off[i] = 0; c->rmd_len[i] = 0; }
     for (u32 k = 0; k < 16u * NCL; k++) CAT[k] = 0;
     c->nrmd = 0; c->enable = 0; c->nprops = 0; c->seed = 0; c->heapmask = 0; c->dict = 0; c->err = 0;
+    c->nofog = 1u; c->fogp = 0.0f; c->zsh = 0.0f;     /* per-stage fog + depth (write_look) */
     SPIN_N = 0; SPIN_STAGE = 0; SPIN_REQ = 0;
     c->unloads++;
 }
@@ -691,7 +724,7 @@ static int stage_tick(Ctl *c) {
         return 0;
     }
     const Stage *st = 0;
-    for (u32 q = 0; q < 6u; q++) if (STG[q].stage == b->stage) st = &STG[q];
+    for (u32 q = 0; q < NSTG; q++) if (STG[q].stage == b->stage) st = &STG[q];
     if (!st) return 0;
     if (c->magic != BMAGIC) ctl_init(c);
     if (c->state != 2u) return 0;

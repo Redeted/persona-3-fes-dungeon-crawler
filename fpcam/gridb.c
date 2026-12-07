@@ -27,7 +27,7 @@
 #define GB_BRK_MAX    0x01E80000u          /* never let our blocks push the heap toward the modules (0x01F00000); was
                                               0x01D80000 until 2026-11-23: a 10000 x 12400 Thebel 4F (nfin 104920, 9 tile
                                               chunks) needed ~0x01DAE000 and failed 40 times (0x80700) = no grid */
-#define GRID_VER      22u               /* = tools/fpcam.py GRID_VER */
+#define GRID_VER      24u               /* = tools/fpcam.py GRID_VER */
 #define GB_RES        20.0f
 #define GB_NONE       (-1.0e30f)
 #define GB_K          6
@@ -930,8 +930,14 @@ __attribute__((noinline)) static int gb_grid(GBS *s) {
         if (!fin(qx, 1e6f) || !fin(qz, 1e6f)) continue;
         s32 qi = gb_round((qx - WX(0)) / cell), qj = gb_round((qz - WZ(0)) / cell);
         if (qi >= 0 && qi < nx && qj >= 0 && qj < nz && gabs(qx - WX(qi)) < cell * 0.4f &&
-            gabs(qz - WZ(qj)) < cell * 0.4f && gb_area(s, WX(qi), WZ(qj), cell * 0.25f, 0) >= 0.6f)
+            gabs(qz - WZ(qj)) < cell * 0.4f && gb_area(s, WX(qi), WZ(qj), cell * 0.25f, 0) >= 0.6f &&
+            gb_area(s, qx, qz, 40.0f, 1) >= 0.05f)
             w->inter[qj * nx + qi] = w->walk[qj * nx + qi] = 1;
+        /* (2026-12-07, Tziah 162F) only with something standing there: random floors keep EMPTY chest spots as
+           category-16 objects (ids 0x4000.., paired 17/18, no mesh); one under the arrival point made the start
+           cell 0x400, Cross glided and pressed -> ally talk (Akihiko). A real chest / teleporter mesh is part of the
+           rasterised geometry (wall pixels at the point: chest 0.40 within 40, empty spots 0.00); an opened chest's
+           mesh goes too (rebuild after field_tbox*) */
     }
     /* never start inside a blocked cell */
     w->pm = 0; w->ppi = w->ppj = -9999;
@@ -1144,6 +1150,30 @@ __attribute__((noinline)) static int gb_grid(GBS *s) {
                 if ((float)wl > 19.0f * 0.5f) continue;
                 w->flags[cj * nx + ci] |= (u16)(((u32)ED[e][0] << 4) | 0x800u);
                 nguide++;
+            }
+        }
+    }
+    /* Abyss pits (2026-12-06, Malebolge 1F: the way down is a square check quad 643 x 641 at floor height centred on
+       the corner of 4 cells; entering it drops to the next floor at once). Up from one of those cells toward another
+       one = guided exit into the pit (user: Up once more, like Tartarus' stairs): the open edge becomes exit + 0x800,
+       fpcam.c guided_exit glides in. Abyss fields only (FLD_MGR +0 = 41-47); fpcam.py same rule */
+    {
+        u32 maj = ptr_ok(RD32(FLD_MGR_PTR)) ? RD32(RD32(FLD_MGR_PTR)) : 0u;
+        for (s32 r = 0; maj >= 41u && maj <= 47u && r < w->ntr; r++) {
+            float *t = w->tr[r], qw = t[2] - t[0], qh = t[3] - t[1];
+            if (!(qw > 450.0f && qw < 900.0f && qh > 450.0f && qh < 900.0f)) continue;
+            if (gabs(qw - qh) > 0.2f * (qw > qh ? qw : qh)) continue;
+            float fi = ((t[0] + t[2]) * 0.5f - WX(0)) / cell, fj = ((t[1] + t[3]) * 0.5f - WZ(0)) / cell;
+            if (!(fi >= 0.0f && fj >= 0.0f && fi < (float)nx && fj < (float)nz)) continue;
+            s32 i0 = f2i(fi), j0 = f2i(fj);
+            if (gabs(fi - (float)i0 - 0.5f) > 0.15f || gabs(fj - (float)j0 - 0.5f) > 0.15f) continue;
+            for (s32 c = 0; c < 4; c++) {
+                s32 i = i0 + (c & 1), j = j0 + (c >> 1);
+                if (i >= nx || j >= nz || !w->walk[j * nx + i]) continue;
+                u32 bx = (c & 1) ? 8u : 2u, bz = (c >> 1) ? 16u : 4u;   /* toward the other column / row */
+                u16 *f = &w->flags[j * nx + i];
+                if (*f & bx) { *f = (u16)((*f & ~bx) | (bx << 4) | 0x800u); nguide++; }
+                if (*f & bz) { *f = (u16)((*f & ~bz) | (bz << 4) | 0x800u); nguide++; }
             }
         }
     }

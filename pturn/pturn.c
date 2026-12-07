@@ -298,13 +298,19 @@ static void hit_snapshot(u32 B)
    = no damage, ailment bits 0x01-0x80 in the +0x1C mask: Charm..Poison incl. Freeze/Shock) costs ONE icon whether it
    lands or misses (miss codes 2/4 or tried-not-landed). Null still -2, repel/drain still end the phase. Damage skills
    with a side ailment (Bufudyne) and instakills (mask 0x80000, Hama/Mudo) keep the normal miss rule. */
+/* + 2 = pure instakill skill (2026-12-07, user, slot 7 Mahama vs a Light-weak Shadow): no damage, +0x1C mask 0x80000
+   (Hama/Mudo family). A failed instakill leaves the target's record as a plain hit (+0xCC 1, +0xCE 4 when weak,
+   tried/landed 1/1; only a kill sets +0xD0 = 1), so it scored R_HALF. A target still alive after one, or an evaded
+   one = 1 icon (Nocturne rule, user). */
 static int ail_only(u32 u)
 {
     if (!ptr_ok(u) || RD16(u + 0x6C) != 2u) return 0;
     u32 s = RD16(u + 0x6E);
     if (s >= 0x400u) return 0;
     u32 r = 0x008761E0u + s * 0x2Cu;   /* SKILL_TBL (defined below) */
-    return RD8(r + 0x11u) == 0u && RD8(r + 0x18u) != 0u && RD8(r + 0x1Cu) != 0u;
+    if (RD8(r + 0x11u)) return 0;
+    if (RD32(r + 0x1Cu) & 0x80000u) return 2;
+    return RD8(r + 0x18u) != 0u && RD8(r + 0x1Cu) != 0u;
 }
 
 __attribute__((minsize)) static u32 score_action(u32 B, int ail)
@@ -338,6 +344,9 @@ __attribute__((minsize)) static u32 score_action(u32 B, int ail)
         if (aff == 0x200u || aff == 0x400u || refl == 1u) t = R_ALL;
         else if (aff == 0x100u) t = R_TWO;
         else if (aff == 2u || aff == 4u || (tried && !landed)) t = ail ? R_NORMAL : R_TWO;   /* miss */
+        /* instakill failed (the target lives): 1 icon like Nocturne (user 2026-12-07; SMT V's 2 come from its
+           non-instant Hama/Mudo skills) - not the weakness half the record would give */
+        else if (ail == 2 && live && alive(B, u)) t = R_NORMAL;
         else if (ht == 2u || ht == 4u) t = R_HALF;
         if (t == R_ALL || (t == R_TWO && r != R_ALL) || (t == R_HALF && r == R_NORMAL)) r = t;
         P->dbg[0] = u; P->dbg[1] = (landed << 8) | tried; P->dbg[2] = aff; P->dbg[3] = ht; P->dbg[4] = t;
@@ -537,7 +546,7 @@ static int guardian(u32 id)
  * A boss / guardian fighting ALONE (one living enemy when its phase opens: single bosses from the start, the last
  * survivor of a multi-boss fight) first casts "Dragon Eye" every enemy phase: a real action (its one icon is spent),
  * after which the phase has 4 icons and the boss acts as usual. Elizabeth (0x1AE) is excluded.
- * - Encounter flags (ENCOUNT_F in RAM at 0x0089B4D0, 0x1C per key, +0 u16): 0x11A2 story bosses, 0x118A guardians,
+ * - Encounter flags (ENCOUNT_F, table at *0x007CE4A8, 0x1C per key, +0 u16): 0x11A2 story bosses, 0x118A guardians,
  *   0x17B2 Nyx.
  * - The swap: the AI's target strategies (flowscript natives 0x002C3xxx-0x002C47xx, table 0x006975E0: AI, HPMIN, ...)
  *   all resolve the chosen skill's targets with 0x002BFF60(unit, buf, skill, flag). Its entry jumps to pt_tres; for
@@ -547,7 +556,20 @@ static int guardian(u32 id)
  *   (0x2C bytes at 0x008761E0 + 0x2C x id: self-targeted support) with SP cost 0 and no effect flags (+0x20), named
  *   "Dragon Eye". Written at every battle start (idempotent).
  * State at Pt +0x380 (outside the python Pt layout / boot block). */
-#define ENC_TABLE    0x0089B4D0u
+/* The table is a loaded file: 0x0089B4D0 in the Journey, 0x0089B300 in The Answer (2026-12-06). Read the game's own
+   pointer (gp-0x4848, fpcam HAND_COMP); the Journey address is only a fallback. */
+#define ENC_PTR      0x007CE4A8u
+#define ENC_TABLE_J  0x0089B4D0u
+__attribute__((noinline, minsize)) static u32 enc_flags(u32 key)
+{
+    u32 t = RD32(ENC_PTR);
+    if (!ptr_ok(t)) t = ENC_TABLE_J;
+    return key < 1024u ? RD16(t + key * 0x1Cu) : 0u;
+}
+/* The Answer's story bosses (0x1AF Metis, 0x1B0, 0x1B1-0x1B3 the SEES pairs, 0x1B4 Erebus): normal turns, no Dragon
+   Eye, until the user has fought them (2026-12-06). Ailment / buff / Press Turn rules still apply. */
+#define ANSWER_BOSS_LO 0x1AFu
+#define ANSWER_BOSS_HI 0x1B4u
 #define SKILL_TBL    0x008761E0u
 #define SKILL_NAMES  0x00885060u
 #define DE_SKILL     0x008u
@@ -570,7 +592,7 @@ typedef struct { u32 magic, boss, pending, cast, ra, anim, casts, off, battle_ok
    with flags 0x1192 (dumped 0x1C0-0x1FF live), so flag-only checks missed it (Charm Null blocked Marin Karin). */
 static int guard_key(u32 key)
 {
-    return key < 1024u && (guardian(key) || RD16(ENC_TABLE + key * 0x1Cu) == 0x118Au);
+    return key < 1024u && (guardian(key) || enc_flags(key) == 0x118Au);
 }
 
 /* Beast Eye (user 2026-11-29): the Reaper (0x1FA, AI_KILLER) gets the same mechanism with 2 half icons instead of 4,
@@ -600,7 +622,8 @@ static int de_battle(u32 key)
 {
     if (beast_key(key)) return 1;
     if (key >= 1024u || key == ELIZABETH_ID || key == HERMIT_ID || RD16(DE_DAY_ADDR) < DE_FROM_DAY) return 0;
-    u32 fl = RD16(ENC_TABLE + key * 0x1Cu);
+    if (key - ANSWER_BOSS_LO <= ANSWER_BOSS_HI - ANSWER_BOSS_LO) return 0;
+    u32 fl = enc_flags(key);
     return fl == 0x11A2u || fl == 0x17B2u || guard_key(key);
 }
 
@@ -609,7 +632,7 @@ static int de_battle(u32 key)
 static int boss_battle(u32 key)
 {
     if (key >= 1024u) return 0;
-    u32 fl = RD16(ENC_TABLE + key * 0x1Cu);
+    u32 fl = enc_flags(key);
     return fl == 0x11A2u || fl == 0x17B2u || guard_key(key);
 }
 
@@ -1425,7 +1448,7 @@ __attribute__((section(".text.tail"))) static s32 psn_slot(u32 st, int make)
 }
 
 /* turn start (START / START HOME): BAD-state check of `unit` */
-__attribute__((section(".text.tail"))) u32 c_psnst(u32 unit)
+__attribute__((section(".text.tail"), minsize)) u32 c_psnst(u32 unit)
 {
     u32 st = psn_unit(unit);
     if (st) {
@@ -2125,7 +2148,7 @@ __attribute__((section(".text.tail"))) static int sel_txt(u32 p, u32 a, u32 b)  
     }
     return RD8(p + 14u) == 0u;
 }
-__attribute__((section(".text.tail"))) u32 c_sel(u32 win, u32 idx)
+__attribute__((section(".text.tail"), minsize)) u32 c_sel(u32 win, u32 idx)
 {
     if (SELST->bits && ptr_ok(SELST->win)) RD32(SELST->win + 0x50u) &= ~SELST->bits;
     SELST->bits = 0;

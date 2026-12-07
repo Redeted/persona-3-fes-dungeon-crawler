@@ -20,6 +20,8 @@ MODULES = {
     "gridb":  ("gridb", "gridb.c", 0x01F46000, 0x01F56000, "gb_head", ("gb_head", "gb_entry")),
     # Death moon live preview (not in the release; tools/dmoon_preview.py)
     "dmoon":  ("dmoon", "dmoon.c", 0x01F52000, 0x01F54000, "dm_head", ("dm_head", "c_dmprev")),
+    # Abyss eclipse moon live preview (not in the release; tools/emoon_preview.py), same band as dmoon
+    "emoon":  ("emoon", "emoon.c", 0x01F52000, 0x01F54000, "em_head", ("em_head", "c_emprev")),
     "pturn":  ("pturn", "pturn.c", 0x01F35000, 0x01F40000, "pt_pick", ("pt_pick", "c_pick", "pt_draw", "c_draw", "pt_day", "pt_navi", "c_navi", "pt_fusion", "c_fusion", "pt_mult", "c_mult", "pt_tick", "c_tick", "pt_eva", "c_eva", "pt_has", "c_has", "pt_has_orig", "pt_tres", "pt_act", "pt_bed", "pt_f10", "pt_aff", "pt_ailapp", "c_f10", "pt_dekx", "c_dekx", "pt_arrow", "c_arrow", "pt_chkturn", "c_chkturn", "pt_wheel", "c_wheel", "pt_tmine", "pt_tmyai", "c_tself", "pt_sel", "c_sel", "pt_wk", "pt_esc", "pt_moon", "pt_cond", "pt_psnst", "c_psnst", "pt_psndmg", "c_psndmg", "pt_hfall", "c_hfall")),
 }
 MOD = "fpcam"
@@ -28,7 +30,7 @@ for _i, _a in enumerate(sys.argv):
         MOD = sys.argv[_i + 1]
 _dir, _srcfile, CAVE, CAVE_END, _entry, _export = MODULES[MOD]
 # fpcam filled its 16 KB at -O2 (2026-11-07): -Os saves ~2.6 KB
-OPT = "-Os" if MOD in ("fpcam", "bdrop", "gridb", "dmoon") else "-O2"   # bdrop: -Os since 2026-11-18 (EE stage logic)
+OPT = "-Os" if MOD in ("fpcam", "bdrop", "gridb", "dmoon", "emoon") else "-O2"   # bdrop: -Os since 2026-11-18 (EE stage logic)
 SRC = os.path.join(ROOT, _dir)
 _stem = os.path.splitext(_srcfile)[0]
 ZIG = os.path.join(ROOT, "toolchain", "zig-x86_64-windows-0.17.1", "zig.exe")

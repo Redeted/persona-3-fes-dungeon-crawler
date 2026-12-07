@@ -34,6 +34,10 @@
 /dmoon/*
 !/dmoon/dmoon.c
 !/dmoon/link.ld
+!/emoon/
+/emoon/*
+!/emoon/emoon.c
+!/emoon/link.ld
 
 # tools (build, release, live inspection)
 !/tools/
@@ -48,6 +52,7 @@
 !/tools/deadcode.py
 !/tools/delevel.py
 !/tools/dmoon_preview.py
+!/tools/emoon_preview.py
 !/tools/emu.py
 !/tools/fieldscan.py
 !/tools/fpcam.py

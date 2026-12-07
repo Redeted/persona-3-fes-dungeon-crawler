@@ -5,7 +5,8 @@ Shin Megami Tensei first-person grid dungeon crawler with a moon-phase cycle, an
 SMT-style **Press Turn** system, with rebalanced game mechanics and enemies. It comes as a single pnach for PCSX2.
 
 > The Journey has been played from start to finish with the mod, but bug reports with savestates are still welcome.
-> The Answer and the Monad block have not been tested.
+> The Answer is a work in progress (the Abyss of Time already plays in first person); the Monad block has not been
+> tested.
 
 <p align="center">
   <img src="1.png" alt="Yabbashah in first person" width="49%">
@@ -20,9 +21,11 @@ SMT-style **Press Turn** system, with rebalanced game mechanics and enemies. It 
 
 ### Tartarus in first person
 - **Grid movement:** The camera is first person: the protagonist is hidden and the party follows behind.
-- **Interaction:** Cross opens chests, uses Terminals and examines things. Walking into stairs takes them. R3
-  talks to the ally next to you.
-  Party orders (Square) are disabled in Tartarus.
+  Up/Down step forward/back, Left/Right turn, L1/R1 strafe (side step, still facing forward).
+- **Interaction:** Cross opens chests, uses Terminals and examines things. Walking into stairs takes them.
+- **Talk menu (Square):** pick one of the other three party members to open their menu (check status / equipment,
+  request healing), wherever they stand. Up/Down choose, Cross talks, Circle closes. A KO'd ally is greyed out.
+  Party orders are disabled in Tartarus.
 - **HUD:** a moon panel and a direction bar at the top left, and the minimap at the top right with a compass.
 - **Battle stages as the sky:** each block (Thebel, Arqa, Yabbashah, Tziah, Harabah, Adamah) shows its battle
   arena as a backdrop around the dungeon, animated like in battle.

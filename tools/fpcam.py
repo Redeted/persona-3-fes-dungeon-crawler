@@ -76,7 +76,7 @@ GRID_ADDR, GMAX = 0x01F14000, 64
 HGT_ADDR, HGT_MAGIC, HNONE = 0x01F18000, 0x31544748, -32768   # floor heights (fpcam.c Heights)
 CHPT_ADDR, CHPT_MAGIC, CHPT_MAX = 0x01F17800, 0x54504843, 16  # 'CHPT' chest-quad points x z stand-off fx fz (fpcam.c ChestPts)
 OFS_ADDR, OFS_MAGIC, OFS_MAX = 0x01F16800, 0x3153464F, 64     # 'OFS1' stand-point offsets {s16 i, j; f32 dx, dz} (fpcam.c CellOfs)
-GRID_VER = 22     # 22 = straight stairs short side < 250 if oblong (Harabah 171F 303 x 223); 21 = raised areas up to 260 (Adamah ramp platform 240); 20 = straight stairs long side > 250 (Harabah 297 x 191); 19 = straight raised stairs strips (Harabah spiral stairs); 18 = step edges up to 48 high (Harabah stepped platform); 17 = stand-point offsets for cells with a room corner on the centre (Tziah 142F); 16 = Terminal quads need a non-chest category-3 model (Yabbashah 110F emptied chest spot); 15 ="_red0" glow sheets skipped like "light" (Yabbashah f023_red01); 14 =stairs strips with a short side >= 90 (Yabbashah 495 x 112); 13 =ramp-hole neighbours may differ by up to 50 (riser split in two); 12 = walkmap fills 1-pixel ramp holes (Arqa stairs) + skips backdrop clumps; 11 = off-centre chest quads -> CHPT table + edge blocked; 10 = chest quads found by their item_box model (+0x150 was noise); 9 = chest check quads (+0x150 == 4) are interact cells; 8 = Terminal cells (0x1000, blocked, Cross from the next cell); 7 =only stairs-shaped diagonal triggers; 6 = stairs footprint (cells beside the strip blocked); 5 = guided exits to diagonal triggers (0x800, Tartarus stairs); 4 = interact cells (0x400); 3 = height-aware walkmap (small stairs, raised platforms); header word 7: 1 = walkmap skips weapon clumps; 2 = walkmap sig-checked (no mixed-state grids)
+GRID_VER = 24     # 24 = category-16 interact cells need geometry at the object (empty random chest spots, Tziah 162F); 23 = Abyss pits (guided exits into a square corner quad); 22 = straight stairs short side < 250 if oblong (Harabah 171F 303 x 223); 21 = raised areas up to 260 (Adamah ramp platform 240); 20 = straight stairs long side > 250 (Harabah 297 x 191); 19 = straight raised stairs strips (Harabah spiral stairs); 18 = step edges up to 48 high (Harabah stepped platform); 17 = stand-point offsets for cells with a room corner on the centre (Tziah 142F); 16 = Terminal quads need a non-chest category-3 model (Yabbashah 110F emptied chest spot); 15 ="_red0" glow sheets skipped like "light" (Yabbashah f023_red01); 14 =stairs strips with a short side >= 90 (Yabbashah 495 x 112); 13 =ramp-hole neighbours may differ by up to 50 (riser split in two); 12 = walkmap fills 1-pixel ramp holes (Arqa stairs) + skips backdrop clumps; 11 = off-centre chest quads -> CHPT table + edge blocked; 10 = chest quads found by their item_box model (+0x150 was noise); 9 = chest check quads (+0x150 == 4) are interact cells; 8 = Terminal cells (0x1000, blocked, Cross from the next cell); 7 =only stairs-shaped diagonal triggers; 6 = stairs footprint (cells beside the strip blocked); 5 = guided exits to diagonal triggers (0x800, Tartarus stairs); 4 = interact cells (0x400); 3 = height-aware walkmap (small stairs, raised platforms); header word 7: 1 = walkmap skips weapon clumps; 2 = walkmap sig-checked (no mixed-state grids)
 PAD_HOOK, PAD_ORIG = 0x001033F0, 0x0C144678          # jal scePadRead in the game's pad update
 # field control (0x001E0AF8..): action pressed and player not busy (0x001D5C00 getter) -> 0x001D6270(.., 10, -1) =
 # attack swing. 'bnez v0' -> 'b': the action button never swings; chests/talk are handled elsewhere.
@@ -800,7 +800,7 @@ def grid_upload(m, info, d, cell=600.0, ox=0.0, oz=0.0, sigfile=None, dry=False)
     while ok(o) and n < 64:
         qx, _, qz = struct.unpack("<3f", m.read_bytes(o + 0x100, 12))
         qi, qj = int(round((qx - wx(0)) / cell)), int(round((qz - wz(0)) / cell))
-        if 0 <= qi < nx and 0 <= qj < nz and abs(qx - wx(qi)) < cell * 0.4 and abs(qz - wz(qj)) < cell * 0.4                     and area(wx(qi), wz(qj), cell * 0.25, fl) >= 0.6:
+        if 0 <= qi < nx and 0 <= qj < nz and abs(qx - wx(qi)) < cell * 0.4 and abs(qz - wz(qj)) < cell * 0.4                     and area(wx(qi), wz(qj), cell * 0.25, fl) >= 0.6                 and area(qx, qz, 40.0, wl) >= 0.05:      # empty chest spots (no mesh) are not interact cells (gridb.c)
             inter[qj, qi] = walk[qj, qi] = True
         o = m.read32(o + 0xF8); n += 1
     pm, _ = player_atomics(m)                      # never start inside a blocked cell
@@ -987,6 +987,22 @@ def grid_upload(m, info, d, cell=600.0, ox=0.0, oz=0.0, sigfile=None, dry=False)
                     wall += 1 if win is None or win.any() else 0
                 if wall > len(ts) * 0.5: continue    # a real wall between them (another room)
                 flags[cj, ci] |= (bit << 4) | 0x800; nguide += 1
+    # Abyss pits (2026-12-06, gridb.c same rule): square check quad 450-900 at the corner of 4 cells, Abyss fields only;
+    # open edges between those cells become guided exits into the pit (Up once more, like the stairs)
+    if 41 <= m.read32(m.read32(FLD_MGR_PTR)) <= 47:
+        for (tx0, tz0, tx1, tz1) in triggers:
+            qw, qh = tx1 - tx0, tz1 - tz0
+            if not (450 < qw < 900 and 450 < qh < 900) or abs(qw - qh) > 0.2 * max(qw, qh): continue
+            fi, fj = ((tx0 + tx1) / 2 - wx(0)) / cell, ((tz0 + tz1) / 2 - wz(0)) / cell
+            if not (0 <= fi < nx and 0 <= fj < nz): continue
+            i0, j0 = int(fi), int(fj)
+            if abs(fi - i0 - 0.5) > 0.15 or abs(fj - j0 - 0.5) > 0.15: continue
+            for c in range(4):
+                i, j = i0 + (c & 1), j0 + (c >> 1)
+                if i >= nx or j >= nz or not walk[j, i]: continue
+                for b in ((8 if c & 1 else 2), (16 if c >> 1 else 4)):
+                    if flags[j, i] & b:
+                        flags[j, i] = (int(flags[j, i]) & ~b & 0xFFFF) | (b << 4) | 0x800; nguide += 1
     summary = "%d guided exits (diagonal triggers)" % nguide
     print(summary)
     nobj = 0                                        # object cells (chests, stairs...): X allowed facing them

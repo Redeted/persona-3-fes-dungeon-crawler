@@ -21,7 +21,7 @@ import party, combat, notired, pturn, fpcam   # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(ROOT, "build", "release")
 PNACH = os.path.join(OUT_DIR, "94A82AAA_P3FES_Tartarus.pnach")
-VERSION = "0.1"
+VERSION = "0.2"
 
 
 def _module(name):

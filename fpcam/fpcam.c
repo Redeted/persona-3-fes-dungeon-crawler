@@ -541,7 +541,19 @@ static void guided_exit(Grid *g, s32 fi, s32 fj) {
         }
         if (cx - fx > r || fx - cx > r || cz - fz > r || fz - cz > r) continue;
         float ux = x[1] - x[0], uz = z[1] - z[0], vx = x[2] - x[0], vz = z[2] - z[0];
-        if (ux * ux + uz * uz < vx * vx + vz * vz) { vx = ux; vz = uz; }   /* short edge = crossing axis */
+        float lu2 = ux * ux + uz * uz, lv2 = vx * vx + vz * vz;
+        if (lu2 > 202500.0f && lv2 > 202500.0f && lu2 < 1.44f * lv2 && lv2 < 1.44f * lu2) {
+            /* Abyss pit (square quad > 450 at a cell corner, gridb.c): glide INTO it, 160 short of its centre on the
+               line from the hero's cell (entering drops to the next floor at once, no press needed) */
+            float dx = cx - hx, dz = cz - hz, d = ee_sqrt(dx * dx + dz * dz);
+            if (!(d > 200.0f)) return;
+            dx /= d; dz /= d;
+            g->ax = hx; g->az = hz;
+            g->bx = cx - dx * 160.0f; g->bz = cz - dz * 160.0f;
+            g->ex = dx; g->ez = dz; g->dur = 12;
+            return;
+        }
+        if (lu2 < lv2) { vx = ux; vz = uz; }       /* short edge = crossing axis */
         float l = ee_sqrt(vx * vx + vz * vz);
         if (!(l > 1.0f)) return;
         vx /= l; vz /= l;
@@ -646,6 +658,12 @@ static void grid_frame(unsigned char *buf, int xdown) {
     if ((b & 0x40u) || ly > 0xC0) dirs |= 2u;      /* down  */
     if ((b & 0x80u) || lx < 0x40) dirs |= 4u;      /* left  */
     if ((b & 0x20u) || lx > 0xC0) dirs |= 8u;      /* right */
+    /* L1 / R1 = strafe left / right (2026-12-07, user; GitHub issue #1 point 3): a side step with the facing kept.
+       Same try_step as forward (encounter roll, moon step); exits stay forward-only. Both held = neither. */
+    u32 b3 = (u32)(unsigned char)~buf[3];
+    if ((b3 & 0x0Cu) == 0x04u) dirs |= 16u;        /* L1: strafe left  (dir + 1, as a left turn) */
+    if ((b3 & 0x0Cu) == 0x08u) dirs |= 32u;        /* R1: strafe right (dir + 3, as a right turn) */
+    buf[3] |= 0x0Cu;                               /* L1 / R1 never reach the game here */
     buf[2] |= 0xF0u;                               /* release D-pad */
     buf[6] = buf[7] = 0x80u;                       /* centre left stick */
     u32 fresh = dirs & ~g->prev;
@@ -682,6 +700,8 @@ static void grid_frame(unsigned char *buf, int xdown) {
         if (g->pend) { start_turn(g, g->pend); return; }
         if ((dirs & 1u) && try_step(g, g->dir)) return;              /* keep walking */
         if ((dirs & 2u) && try_step(g, (g->dir + 2) & 3)) return;   /* keep backing */
+        if ((dirs & 16u) && try_step(g, (g->dir + 1) & 3)) return;  /* keep strafing left */
+        if ((dirs & 32u) && try_step(g, (g->dir + 3) & 3)) return;  /* keep strafing right */
         g->cool = (s32)cfg.cooldown;
         return;
     }
@@ -820,6 +840,8 @@ static void grid_frame(unsigned char *buf, int xdown) {
     (void)fresh;
     if (dirs & 1u) { if (!try_step(g, g->dir)) g->cool = 8; return; }
     if (dirs & 2u) { if (!try_step(g, (g->dir + 2) & 3)) g->cool = 8; return; }
+    if (dirs & 16u) { if (!try_step(g, (g->dir + 1) & 3)) g->cool = 8; return; }
+    if (dirs & 32u) { if (!try_step(g, (g->dir + 3) & 3)) g->cool = 8; return; }
 }
 
 /* ---- free-control detection -------------------------------------------------------------
@@ -966,6 +988,8 @@ static void enc_step(void) {                       /* one grid step done */
 #define HAND_GROUPS   0x007CE4ACu           /* gp-0x4844: group records, 0x7C bytes                   */
 #define HAND_COMP     0x007CE4A8u           /* gp-0x4848: encounter compositions, 0x1C bytes          */
 #define DUNGEON_TASK  0x007CE268u           /* gp-0x4A88: "automatic dungeon" task (data +0x3C, floor +4) */
+/* The Answer's Abyss of Time: random-floor fields 41-45 (see gate_tick) */
+static int abyss_maj(u32 maj) { return maj >= 41u && maj <= 45u; }
 static u32 enc_rand(u32 n) {
     u32 r = ENC_RNG * 1103515245u + 12345u + RD32(FRAME_CTR);
     ENC_RNG = r;
@@ -974,7 +998,7 @@ static u32 enc_rand(u32 n) {
 /* band k0 = 25: the type-4 Hand (first enemy 0xC5..0xCA); k0 = 20: the type-2 red band, weighted like the spawn */
 static u32 hand_encounter(u32 k0) {
     u32 mgr = RD32(FLD_MGR_PTR);
-    if (!ptr_ok(mgr) || RD32(mgr) < 20u || RD32(mgr) > 28u || RD32(mgr + 4)) return 0;
+    if (!ptr_ok(mgr) || ((RD32(mgr) < 20u || RD32(mgr) > 28u) && !abyss_maj(RD32(mgr))) || RD32(mgr + 4)) return 0;
     u32 t = RD32(DUNGEON_TASK), d = ptr_ok(t) ? RD32(t + 0x3C) : 0;
     u32 floor = ptr_ok(d) ? RD32(d + 4) : 0;
     u32 A = RD32(HAND_TABLE_A), G = RD32(HAND_GROUPS), C = RD32(HAND_COMP);
@@ -1206,6 +1230,7 @@ static void pturn_tick(u32 maj, u32 min, u32 day, u32 st);
 static void gb_tick(int active);
 static void bd_tick(u32 st, u32 maj);
 static int band_ok(void);
+static int talk_hook(int on);
 
 static u32 gate_field(void) {
     u32 v = RD32(FIELD_ADDR);
@@ -1220,7 +1245,7 @@ static u32 gate_field(void) {
 
 static const struct { const char *name; u32 orig; } TASK_ORIG[] = {
     { "player pad proc", 0x001E05B0u }, { "draw character m", 0x0019E330u },
-    { "etc Draw", 0x00198F90u }, { "H_DayPartsDraw", 0x00183410u } };
+    { "etc Draw", 0x00198F90u }, { "H_DayPartsDraw", 0x00183410u }, { "GojituDayPartsDraw", 0x00188250u } };
 
 static void tasks_restore(void) {                    /* fpcam.py restore_ctl_task */
     u32 n = RD32(TASK_ROOT_PTR);
@@ -1272,18 +1297,27 @@ static int movie_script(void) {
     return (w0 & 0xFFu) == 0x65u && d1 < 10u && d2 < 10u && d3 < 10u && (w1 & 0xFFu) == 0x5Fu;      /* eNNN_ */
 }
 
+/* The Answer's Abyss of Time (2026-12-06): the same random dungeon (task "automatic dungeon", encounter groups with
+ * red / Hand bands) on fields 41-45 (disc: F041-F045 _000 random pack + _050 fixed floor; F046 / F047 only _050).
+ * First floor seen live: 41/18, time of day 6 (no Dark Hour in The Answer), day 360. Gate: any time, minor < 50.
+ * ABYSS_ON = the last real field was the Abyss (41-47): its battles (major >= 200) and floor changes (0/0) keep the
+ * battle / split words like the Dark Hour does for Tartarus. */
+#define ABYSS_ON      (*(volatile u32 *)0x01F13F14u)   /* cfg page tail, after EVT_HOLD */
+
 static int gate_tick(void) {
     if (!cfg.gate_ee) return 1;
     u32 f = gate_field(), maj = f & 0xFFFFu, min = f >> 16;
     cfg.gate_field = (maj << 16) | min;
     u32 day = RD16(DAY_ADDR), tod = RD16(DAY_ADDR + 2);
     u32 st = cfg.gate_state;
+    if (maj && maj < 200u) ABYSS_ON = maj >= 41u && maj <= 47u;
+    int abyss = ABYSS_ON == 1u;
     if (maj) {
         int dark = tod == TOD_DARK_HOUR && day != 15u;
         /* minor >= 50 = a block's fixed dead-end floors (vanilla): Thebel 16F (21, 50), Yabbashah 89F (23, 50) and
            114F (23, 51), 2026-11-24. Random and guardian floors use minor 18 */
-        int active = dark && maj >= 21u && maj <= 26u && min < 50u;
-        int battle = dark && maj >= 200u;
+        int active = (dark && maj >= 21u && maj <= 26u && min < 50u) || (abyss_maj(maj) && min < 50u);
+        int battle = (dark || abyss) && maj >= 200u;
         u32 want = (u32)active | ((u32)battle << 1);
         if (want == st) cfg.gate_off = 0;
         else if (want & 1u) { st = want; cfg.gate_off = 0; }        /* entering: at once */
@@ -1307,13 +1341,144 @@ static int gate_tick(void) {
     int w = code_set(NOSWING_ADDR, NOSWING_ORIG, NOSWING_PATCH, st & 1u);
     w |= code_set(BTLTYPE_ADDR, BTLTYPE_ORIG, BTLTYPE_PATCH, st != 0);
     w |= code_set(FULLPARTY_ADDR, FULLPARTY_ORIG, FULLPARTY_PATCH, st != 0);
+    w |= talk_hook((int)(st & 1u));             /* Square talk menu: the finder's call (see talk_menu) */
     /* the roll runs while the next floor loads (field 0/0) or on the climb from the lobby (outside the gate):
        keep it for the whole Dark Hour, not only while st is set */
-    w |= code_set(NOSPLIT_ADDR, NOSPLIT_ORIG, NOSPLIT_PATCH, tod == TOD_DARK_HOUR && day != 15u);
+    w |= code_set(NOSPLIT_ADDR, NOSPLIT_ORIG, NOSPLIT_PATCH, (tod == TOD_DARK_HOUR && day != 15u) || abyss);
     if (w) flush_cache();
     pturn_tick(maj, min, day, st);
     bd_tick(st, maj);
     return (int)(st & 1u);
+}
+
+/* ---- Square = talk menu (2026-12-07, user; GitHub issue #1 points 1-2) ------------------------------------------
+ * R3 only talked to an ally standing IN FRONT of the hero: the game's finder 0x001C6F50(self = hero slot 0x008717A0,
+ * f12 cone 90, f13 range 200) keeps an ally within 200 units and the 90 degree cone, and in first person the party
+ * walks behind (live, Malebolge 1F: R3 did nothing with Yukari / Akihiko / Metis beside and behind). Square (party
+ * orders, blocked) now opens a menu of the other three members; picking one returns that ally's field slot from the
+ * finder for a few frames while Cross is sent, so the game runs that ally's own talk (status / equipment, healing,
+ * per ally) wherever it stands. Field party slots 0x008717A0 + n x 0x1C0 (0 = leader, 1..3 = allies): +0x48 party
+ * record (0 = empty slot; its +4 = member unit, u16 char id at +2), +0x1B4 the ally's script. The finder's only
+ * call (field control 0x001CA41C) is hooked on gated floors only; the talk then starts as vanilla:
+ * 0x0035BB40(10, slot +0x1B4, 9) (Yukari "party_yukari", Metis "party_aragaki" in its own file; both verified live,
+ * the camera did not turn). The finder also skips slots where 0x002FF790(+0x48) == 1 (KO'd): shown greyed here. */
+#define TM_ADDR      0x01F13F20u       /* cfg page tail, after ABYSS_ON */
+#define TM_MAGIC     0x314B4C54u       /* 'TLK1' */
+#define TALK_FIND    0x001C6F50u
+#define TALK_CALL    0x001CA41Cu
+#define TALK_ORIG    0x0C071BD4u       /* jal 0x001C6F50 */
+#define FCHAR_TBL    0x008717A0u
+#define FCHAR_SZ     0x1C0u
+#define PARTY_DOWN   0x002FF790u
+#define NAME_TBL     0x005E37D0u       /* first names by char id: 0 Metis, 1 leader, 2 Yukari .. 9 Shinjiro, 10 Koromaru */
+#define TM_FORCE     6                 /* pad reads the finder returns the pick (Cross is sent for 3) */
+#define TM_OPEN_F    8u                /* frames: panel scale-up from its centre */
+#define TM_ROW_D     3u                /* frames: first name bar starts, then one more per row */
+#define TM_ROW_F     8u                /* frames: a name bar slides in from the right */
+#define TM_CLOSE_F   6u                /* frames: shrink back to the centre */
+/* menu sounds = the game's own (0x0010A4E0(0, 0, 0, id), logged 2026-12-07 on slot 2): generic menu input
+   0x0011B6xx: 0 cursor, 1 confirm, 2 cancel; camp menu window 0x0011Fxxx: 3 open (Triangle), 4 close (after 2) */
+#define SE_PLAY      0x0010A4E0u
+static void talk_se(u32 id) { ((void (*)(u32, u32, u32, u32))SE_PLAY)(0u, 0u, 0u, id); }
+typedef struct {
+    u32 magic, open, cur, n;
+    u32 ent[3], id[3], ok[3];          /* slot address, char id, talkable (not KO'd) */
+    u32 prev;                          /* buttons held last read (1 = down; bit 0x10000 stick up, 0x20000 down) */
+    u32 pick; s32 force;               /* slot the finder returns while force > 0 */
+    u32 draws, ldraws, stale;          /* menu drawn (hud_draw): closed if the HUD stops drawing it */
+    u32 opens, talks;                  /* debug counters */
+    u32 t0, c0;                        /* FRAME_CTR at the open / at the close (open = 2: closing animation) */
+} TalkMenu;
+#define TM ((TalkMenu *)TM_ADDR)
+
+/* On gated floors an ally talk comes ONLY from the menu (2026-12-07, Tziah 162F: a grid press on an empty chest
+   spot reached Akihiko standing in front). The player's own Cross is held back near allies anyway (ally_near), so
+   the finder only ever answered our grid presses (chest reach, Terminal, stairs): now "nobody". */
+__attribute__((used)) u32 fp_talkpick(u32 self, float cone, float range) {
+    TalkMenu *t = TM;
+    (void)self; (void)cone; (void)range;
+    if (t->magic == TM_MAGIC && t->force > 0 && t->pick) return t->pick;
+    return 0;
+}
+
+/* the call -> fp_talkpick on gated floors, back to the finder off them; any jal into our band counts as ours (an
+   older build's address after a rebuild), anything else (not the retail game) is never written */
+static int talk_hook(int on) {
+    u32 cur = RD32(TALK_CALL);
+    u32 jal = 0x0C000000u | (((u32)&fp_talkpick & 0x0FFFFFFFu) >> 2), want = on ? jal : TALK_ORIG;
+    u32 tgt = (cur & 0x03FFFFFFu) << 2;
+    if (cur == want) return 0;
+    if (cur != TALK_ORIG && !((cur >> 26) == 3u && tgt >= MOD_LO && tgt < MOD_HI)) return 0;
+    WR32(TALK_CALL, want);
+    return 1;
+}
+
+static void talk_reset(void) {
+    TalkMenu *t = TM;
+    for (u32 k = 0; k < sizeof(TalkMenu); k += 4) WR32(TM_ADDR + k, 0);
+    t->magic = TM_MAGIC;
+    t->prev = 0xFFFFFFFFu;             /* a button held when the menu state starts is not a press */
+}
+
+static void talk_scan(TalkMenu *t) {
+    t->n = 0;
+    for (u32 s = 1; s <= 3u; s++) {
+        u32 e = FCHAR_TBL + s * FCHAR_SZ, p = RD32(e + 0x48);
+        if (!ptr_ok(p)) continue;
+        u32 u = RD32(p + 4);
+        u32 id = ptr_ok(u) ? RD16(u + 2) : 0u;
+        if (id < 2u || id > 10u) continue;
+        t->ent[t->n] = e; t->id[t->n] = id;
+        t->ok[t->n] = ((u32 (*)(u32))PARTY_DOWN)(p) != 1u;
+        t->n++;
+    }
+}
+
+static const char *talk_name(u32 id) {
+    /* char 9 is Shinjiro in The Journey and Metis in The Answer (same member block; the table keeps Metis at 0) */
+    u32 i = (id == 9u && ABYSS_ON == 1u) ? 0u : id;
+    u32 s = RD32(NAME_TBL + 4u * i);
+    return ptr_ok(s) ? (const char *)s : "?";
+}
+
+/* one free-roam pad read; held = buttons down (bit = BUTTONS in tools/fpcam.py). Returns 1 while the menu takes the
+   input (the caller neutralises the pad). Square opens, Up / Down (D-pad or left stick) move, Cross talks, Circle /
+   Triangle / Square close. */
+static int talk_menu(u32 held, u32 ly) {
+    TalkMenu *t = TM;
+    if (t->magic != TM_MAGIC || t->open > 2u || t->cur > 2u || t->n > 3u) talk_reset();
+    if (ly < 0x40u) held |= 0x10000u;
+    else if (ly > 0xC0u) held |= 0x20000u;
+    u32 edge = held & ~t->prev;
+    t->prev = held;
+    u32 now = RD32(FRAME_CTR);
+    if (t->open == 2u && (u32)(now - t->c0) >= TM_CLOSE_F) t->open = 0;
+    if (t->open != 1u) {                       /* closed (or shrinking away: the pad is the player's again) */
+        if (!(edge & 0x80u) || RD32(HUD_MAGIC_ADDR) != 0x31445548u) return 0;   /* HUD on ('HUD1') */
+        talk_scan(t);
+        if (!t->n) return 0;
+        t->open = 1; t->cur = 0; t->stale = 0; t->ldraws = t->draws; t->opens++; t->t0 = now;
+        for (u32 k = 0; k < t->n; k++) if (t->ok[k]) { t->cur = k; break; }
+        talk_se(3u);                           /* = Triangle's camp menu */
+        return 1;
+    }
+    /* not drawn for ~1 s (y_StratumParts_p screen, HUD gone): never an invisible menu holding the pad */
+    if (t->draws != t->ldraws) { t->ldraws = t->draws; t->stale = 0; }
+    else if (++t->stale > 60u) { t->open = 0; return 0; }
+    s32 dir = (edge & 0x11000u) ? -1 : ((edge & 0x24000u) ? 1 : 0);
+    if (dir && t->n > 1u) { t->cur = (t->cur + t->n + (u32)dir) % t->n; talk_se(0u); }
+    if (edge & 0x40u) {                /* Cross: talk (a KO'd ally cannot talk, as in vanilla) */
+        if (t->ok[t->cur]) {
+            t->pick = t->ent[t->cur]; t->force = TM_FORCE; t->talks++;
+            GR->talk_inj = 3;
+            t->open = 0;
+            talk_se(1u);
+        }
+    } else if (edge & 0xB0u) {         /* Circle, Triangle, Square: backing out of the camp menu = 2 then 4 */
+        t->open = 2u; t->c0 = now;
+        talk_se(2u); talk_se(4u);
+    }
+    return 1;
 }
 
 /* ---- Alertness / Shadow Sensor help texts (user 2026-12-05) -------------------------------------------------------
@@ -1362,6 +1527,7 @@ s32 fp_padread(s32 port, s32 slot, unsigned char *buf) {
         /* off the floor (lobby, event; not a battle): the grid's runtime starts over on the next floor (user
            2026-11-28, slot 1: Terminal -> lobby -> back to the SAME map kept the frozen G_PRESS, no rebuild) */
         if (!(cfg.gate_state & 2u)) GR->smagic = 0;
+        TM->open = 0; TM->force = 0; TM->pick = 0;  /* talk menu closed off the floor (finder unhooked) */
         gb_tick(0); return r;
     }
     if (cfg.gate_ee) ee_install();                 /* camera hook + HUD block (was fpcam.py install) */
@@ -1383,20 +1549,28 @@ s32 fp_padread(s32 port, s32 slot, unsigned char *buf) {
         /* Cross never reaches the game directly (no attack swing, no ally talk); facing an
            object cell (chest, stairs...: grid flag 0x200) the grid leans in and presses it */
         int xdown = !(buf[3] & 0x40u);
-        int r3 = !(buf[2] & 0x04u);
         Grid *g = GR;
+        u32 held = ~(((u32)buf[2] << 8) | buf[3]) & 0xFFFFu;
         /* Square = party orders (Spread out / Priority / Regroup): blocked (user 2026-11-08: a spread party left
-           the hero untouchable by Shadows, slot 2; the grid dungeon keeps the party together) */
+           the hero untouchable by Shadows, slot 2; the grid dungeon keeps the party together). It opens our talk
+           menu instead (2026-12-07, talk_menu); R3 no longer talks (it only reached an ally in front) */
         buf[3] |= 0x80u;
+        if (talk_menu(held, buf[1] == 0x41u ? 0x80u : buf[7])) {   /* menu open: it takes the whole pad */
+            buf[2] = 0xFFu; buf[3] = 0xFFu;
+            buf[4] = 0x80u; buf[5] = 0x80u; buf[6] = 0x80u; buf[7] = 0x80u;
+            xdown = 0;
+        }
         if (cfg.x_block) buf[3] |= 0x40u;          /* Cross released: no swing, no ally talk */
-        else if (xdown && ally_near()) buf[3] |= 0x40u;   /* (swing patched out by the keeper) allies: R3 */
-        if (r3 && !g->r3prev && ally_near()) g->talk_inj = 3;   /* R3 = talk to the ally next to you */
-        g->r3prev = (u32)r3;
-        if (g->talk_inj > 0) { g->talk_inj--; buf[3] &= (unsigned char)~0x40u; buf[2] |= 0x04u; }
+        else if (xdown && ally_near()) buf[3] |= 0x40u;   /* (swing patched out) allies: talk through the menu */
+        g->r3prev = 1;
+        if (TM->force > 0) TM->force--;
+        if (g->talk_inj > 0) { g->talk_inj--; buf[3] &= (unsigned char)~0x40u; }
         grid_frame(buf, xdown);                    /* grid_on 0 / no grid for this map: directions held */
     } else {
         GR->prev = 0;                              /* no edge carried into the next control */
         GR->talk_inj = 0;                          /* the talk started: no leftover Cross after it */
+        TM->open = 0; TM->force = 0; TM->pick = 0; /* talk menu: the talk (or anything else) took over */
+        TM->prev = 0xFFFFFFFFu;                    /* a button held when control returns is not a press */
         GR->r3prev = 1;                            /* an R3 still held when the talk ends is not a new press */
         GR->xprev = 1;                             /* same for Cross (closing a message / menu, a warp's confirm) */
         /* our Cross press opened something (Terminal menu, talk, chest): it is done. Left at G_PRESS it pressed its
@@ -1419,6 +1593,7 @@ s32 fp_padread(s32 port, s32 slot, unsigned char *buf) {
  *   8 = full -> BRIGHT MOON, 1..7 waxing n/8, 9..15 waning (16 - p)/8. Steps = grid steps (MOON_STEPS). */
 #define ETC_DRAW_PROC  0x00198F90u
 #define DAYPARTS_PROC  0x00183410u
+#define GOJITU_DAY_PROC 0x00188250u     /* The Answer: "GojituDayPartsDraw" */
 #define TEXT_DRAW      0x003B2CB0u
 #define RWG            0x00960070u
 #define SMAP_SPR       0x007CE6E4u
@@ -1453,15 +1628,17 @@ u32 fp_hud(u32 rec);
 
 __attribute__((used)) u32 fp_noop(u32 rec) { (void)rec; return 0; }
 
-static void hud_text(s32 x, s32 y, u32 sz, u32 align, const char *s) {
+/* a = alpha (the text call uses only the colour's low byte) */
+static void hud_text_a(s32 x, s32 y, u32 sz, u32 align, const char *s, u32 a) {
     Hud *h = HUD;
     char *d = h->txt; u32 k = 0;
     while (s[k] && k < 31u) { d[k] = s[k]; k++; }
     d[k] = 0;
-    h->x = x; h->y = y; h->col = 0xFFFFFFFFu; h->font = 5u; h->t0 = sz; h->str = (u32)d;
+    h->x = x; h->y = y; h->col = 0xFFFFFF00u | (a & 0xFFu); h->font = 5u; h->t0 = sz; h->str = (u32)d;
     h->size = align; h->t3 = 0; h->scale = 1.0f;
     hud_text_call(HUD_ADDR);
 }
+static void hud_text(s32 x, s32 y, u32 sz, u32 align, const char *s) { hud_text_a(x, y, sz, align, s, 0xFFu); }
 
 /* tristrip quad: x0 y0 (top left) x1 y1 (bottom left) x2 y2 (top right) x3 y3 (bottom right);
    colour c0 for the left pair, c1 for the right pair (0xAARRGGBB, 0..255) */
@@ -1526,8 +1703,12 @@ static void hud_letter(u32 g, float x, float y, float sc) {
 
 static const float KCOS[9] = { 1.0f, 0.9239f, 0.7071f, 0.3827f, 0.0f, -0.3827f, -0.7071f, -0.9239f, -1.0f };
 
+#define EC_VBUF HUD_VBUF
+#include "eclipse.h"
+
 static void hud_moon(float cx, float cy, float r, u32 p) {
     p &= 15u;
+    if (ABYSS_ON == 1u) { ec_moon(cx, cy, r, p); return; }     /* Abyss of Time: lunar eclipse (eclipse.h) */
     u32 dark = 0xFF16301Cu, lit = 0xFFB4FF96u;
     if (p == 8u) {                                 /* BRIGHT MOON: green glow, pulsing gently */
         u32 t = RD32(FRAME_CTR) % 90u;
@@ -1597,6 +1778,91 @@ static void hud_minimap(void) {
     WRF(0x007CC2B8u, bx); WRF(0x007CC2BCu, by);
 }
 
+/* Square talk menu (talk_menu): the moon panel's look, centred. Dark slanted plate, light header "TALK TO", one bar
+   per ally (navy text: the game font has one colour); the cursor bar is brighter, slid right, with a pulsing glow and a
+   navy pointer; a KO'd ally is a grey bar with faded text and "KO". Animation (user 2026-12-07): the panel scales up
+   from its centre (TM_OPEN_F), then each name bar slides in from the right while fading in (TM_ROW_D / TM_ROW_F,
+   staggered); closing shrinks it back to the centre (TM_CLOSE_F). Text cannot scale: it fades with the panel. */
+static float tm_ease(u32 dt, u32 n) {          /* 0..1, ease-out (quadratic) */
+    if (dt >= n) return 1.0f;
+    float u = 1.0f - (float)dt / (float)n;
+    return 1.0f - u * u;
+}
+static u32 tm_ca(u32 c, float a) {             /* colour with its alpha scaled by a (0..1) */
+    return ((u32)f2i((float)(c >> 24) * a) << 24) | (c & 0x00FFFFFFu);
+}
+/* T = {scale, centre x, centre y} */
+static void tm_quad(const float *T, float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3,
+                    u32 c0, u32 c1) {
+    float k = T[0], cx = T[1], cy = T[2];
+    hud_quad(cx + (x0 - cx) * k, cy + (y0 - cy) * k, cx + (x1 - cx) * k, cy + (y1 - cy) * k,
+             cx + (x2 - cx) * k, cy + (y2 - cy) * k, cx + (x3 - cx) * k, cy + (y3 - cy) * k, c0, c1);
+}
+static void hud_talkmenu(void) {
+    TalkMenu *t = TM;
+    if (t->magic != TM_MAGIC || (t->open != 1u && t->open != 2u) || !t->n || t->n > 3u) return;
+    u32 now = RD32(FRAME_CTR), dt = now - t->t0;
+    float sc = tm_ease(dt, TM_OPEN_F), fa = 1.0f;   /* panel scale, global fade (closing) */
+    if (t->open == 2u) {
+        u32 dc = now - t->c0;
+        if (dc >= TM_CLOSE_F) return;
+        float e = tm_ease(dc, TM_CLOSE_F);
+        sc *= 1.0f - e; fa = 1.0f - e;
+    } else t->draws++;
+    if (!(sc > 0.02f)) return;
+    static const u32 STATES[6] = { 1u, 6u, 8u, 10u, 11u, 12u };
+    u32 save[6];
+    for (int i = 0; i < 6; i++) ((void (*)(u32, u32 *))RD32(RWG + 0x24))(STATES[i], &save[i]);
+    void (*rs)(u32, u32) = (void (*)(u32, u32))RD32(RWG + 0x20);
+    rs(1u, 0u); rs(6u, 0u); rs(8u, 0u); rs(10u, 5u); rs(11u, 6u); rs(12u, 1u);
+    const float W = 212.0f, X = 320.0f - W * 0.5f, Y = 136.0f, RH = 28.0f, GAP = 6.0f, SL = 12.0f, SLIDE = 72.0f;
+    float H = 46.0f + (float)t->n * (RH + GAP) + 4.0f;
+    const float T[3] = { sc, X + (W + SL) * 0.5f, Y + H * 0.5f };
+    u32 f = now % 60u;
+    float pulse = f < 30u ? (float)f / 30.0f : (float)(60u - f) / 30.0f;
+    float ra[3];                                /* per row: slide-in progress (0..1) */
+    for (u32 k = 0; k < t->n; k++) {
+        u32 d0 = TM_ROW_D + TM_ROW_D * k;
+        ra[k] = dt < d0 ? 0.0f : tm_ease(dt - d0, TM_ROW_F);
+    }
+    tm_quad(T, X, Y, X, Y + H, X + W + SL, Y, X + W, Y + H, tm_ca(0xE8102050u, fa), tm_ca(0xE8204A9Cu, fa));   /* plate */
+    tm_quad(T, X + 4.0f, Y + 4.0f, X + 4.0f, Y + 34.0f, X + W + SL - 4.0f, Y + 4.0f, X + W + SL - 6.5f, Y + 34.0f,
+            tm_ca(0xF03C78DCu, fa), tm_ca(0xF06AAAF5u, fa));                                          /* header */
+    for (u32 k = 0; k < t->n; k++) {
+        float a = ra[k] * fa;
+        if (!(a > 0.01f)) continue;
+        float ry = Y + 44.0f + (float)k * (RH + GAP), dx = SLIDE * (1.0f - ra[k]);
+        float x0 = X + 12.0f + dx, x1 = X + W - 2.0f - (ry - Y) * SL / H + dx;
+        if (!t->ok[k]) {
+            tm_quad(T, x0, ry, x0, ry + RH, x1, ry, x1 - 4.0f, ry + RH, tm_ca(0x90505A68u, a), tm_ca(0x90707C8Cu, a));
+            continue;
+        }
+        if (k == t->cur) {
+            x0 += 8.0f; x1 += 8.0f;
+            u32 gc = 0x00B4E6FFu | ((u32)f2i(40.0f + 50.0f * pulse) << 24);
+            tm_quad(T, x0 - 4.0f, ry - 4.0f, x0 - 4.0f, ry + RH + 4.0f, x1 + 4.0f, ry - 4.0f, x1, ry + RH + 4.0f,
+                    tm_ca(gc, a), tm_ca(gc, a));                                                    /* glow */
+            tm_quad(T, x0, ry, x0, ry + RH, x1, ry, x1 - 4.0f, ry + RH, tm_ca(0xF8A0D2FFu, a), tm_ca(0xF8E6F6FFu, a));
+            float px = x0 + 7.0f, py = ry + RH * 0.5f;                                            /* pointer */
+            tm_quad(T, px, py - 7.0f, px, py + 7.0f, px + 9.0f, py, px + 9.0f, py, tm_ca(0xFF102050u, a),
+                    tm_ca(0xFF102050u, a));
+        } else tm_quad(T, x0, ry, x0, ry + RH, x1, ry, x1 - 4.0f, ry + RH, tm_ca(0xD83C78DCu, a), tm_ca(0xD86AAAF5u, a));
+    }
+    for (int i = 0; i < 6; i++) rs(STATES[i], save[i]);
+    /* text: no scaling, so it fades in over the last third of the scale-up and rides the bars' slide */
+    float ta = sc < 0.67f ? 0.0f : (sc - 0.67f) / 0.33f;
+    u32 ha = (u32)f2i(255.0f * ta * fa);
+    if (ha >= 8u) hud_text_a(f2i(X + W * 0.5f + 4.0f), f2i(Y + 6.0f), 4u, 8u, "TALK TO", ha);
+    for (u32 k = 0; k < t->n; k++) {
+        float ry = Y + 44.0f + (float)k * (RH + GAP), dx = SLIDE * (1.0f - ra[k]);
+        float tx = X + 34.0f + dx + (k == t->cur && t->ok[k] ? 8.0f : 0.0f);
+        u32 a = (u32)f2i((t->ok[k] ? 255.0f : 112.0f) * ra[k] * ta * fa);
+        if (a < 8u) continue;
+        hud_text_a(f2i(tx), f2i(ry + 3.0f), 4u, 0u, talk_name(t->id[k]), a);
+        if (!t->ok[k]) hud_text_a(f2i(X + W - 24.0f + dx), f2i(ry + 3.0f), 4u, 2u, "KO", a);
+    }
+}
+
 static void hud_draw(void) {
     Hud *h = HUD;
     if (!ptr_ok(RD32(RWG)) || !ptr_ok(RD32(RWG + 0x30))) return;
@@ -1632,18 +1898,24 @@ static void hud_draw(void) {
     float mx = X + 126.0f;                          /* centre of the light plate */
     {                                               /* label line (n/8, BRIGHT, DIM), MOON below (example1.jpg) */
         char num[8];
-        const char *lab = num;
-        if (p == 8u) lab = "BRIGHT";
-        else if (p == 0u) lab = "DIM";
-        else { num[0] = (char)('0' + (p < 8u ? p : 16u - p)); num[1] = '/'; num[2] = '8'; num[3] = 0; }
+        const char *lab = num, *low = "MOON";
+        int ab = ABYSS_ON == 1u;                    /* Abyss: FULL MOON / TOTAL ECLIPSE (eclipse.h) */
+        if (p == 8u) lab = ab ? "FULL" : "BRIGHT";
+        else if (p == 0u) { lab = ab ? "TOTAL" : "DIM"; if (ab) low = "ECLIPSE"; }
+        else {                                      /* Tartarus: lit part; Abyss: covered part, "n/8 ECLIPSE" */
+            u32 lit = p < 8u ? p : 16u - p;
+            num[0] = (char)('0' + (ab ? 8u - lit : lit)); num[1] = '/'; num[2] = '8'; num[3] = 0;
+            if (ab) low = "ECLIPSE";
+        }
         if (p == 8u || p == 0u) hud_text(f2i(mx), f2i(Y + 3.0f + h->tscale), lsz, 8u, lab);
         else hud_text(f2i(X + 176.0f), f2i(Y + 3.0f + h->tscale), lsz, 2u, lab);
-        hud_text(f2i(mx), f2i(Y + 28.0f + h->tbig), big, 8u, "MOON");
+        hud_text(f2i(mx), f2i(Y + 28.0f + h->tbig), big, 8u, low);
     }
     static const char *const DN[4] = { "DIR: NORTH", "DIR: EAST", "DIR: SOUTH", "DIR: WEST" };
     u32 gd = (u32)GR->dir & 3u;
     u32 dm = h->dirmap ? h->dirmap : 0xC6u;        /* +z S (2), +x E (1), -z N (0), -x W (3): user-verified */
     hud_text(f2i(X + 12.0f), f2i(Y + PH + 8.0f), dsz, 0u, DN[(dm >> (2u * gd)) & 3u]);
+    hud_talkmenu();
     h->draws++;
 }
 
@@ -1702,6 +1974,9 @@ static void hook_hud(void) {
     if (h->etc_node && RD32(h->etc_node + 0x34) == ETC_DRAW_PROC) RD32(h->etc_node + 0x34) = (u32)&fp_hud;
     h->day_node = find_task("H_DayPartsDraw", h->day_node);
     if (h->day_node && RD32(h->day_node + 0x34) == DAYPARTS_PROC) RD32(h->day_node + 0x34) = (u32)&fp_noop;
+    /* The Answer's day panel (2026-12-06, Abyss of Time): own task, same treatment */
+    u32 gd = find_task("GojituDayPartsDraw", 0);
+    if (gd && RD32(gd + 0x34) == GOJITU_DAY_PROC) RD32(gd + 0x34) = (u32)&fp_noop;
 }
 
 /* ---- EE install / uninstall (release step 2, 2026-11-18; was fpcam.py install/uninstall) ----------------------
@@ -1843,7 +2118,7 @@ static int band_ok(void) {
 
 static void pturn_tick(u32 maj, u32 min, u32 day, u32 st) {
     if (RD32(PT_BASE) != PT_MAGIC) return;
-    wr_if(PT_BASE + 0x3F0u, (maj >= 21u && maj <= 26u && min < 50u) ? 1u : 0u);
+    wr_if(PT_BASE + 0x3F0u, (((maj >= 21u && maj <= 26u) || abyss_maj(maj)) && min < 50u) ? 1u : 0u);
     wr_if(PT_BASE + 0x04u, day != 15u ? 1u : 0u);
     if (player_model()) {
         u32 moon = 0;
@@ -1918,8 +2193,11 @@ static void bd_drop_req(volatile u32 *mb) {
 #define BD_CTL_ADDR 0x01F44000u
 #define BS_MAGIC    0x31524442u                  /* bdrop Ctl 'BDR1' */
 typedef struct { u32 stage; float x, y, z, ax, ay, az; u32 mdeg, mode; } BsDef;
-#define BS_NDEF 18u
+#define BS_NDEF 19u
 static const BsDef BS_DEF[BS_NDEF] = {
+    { 241u, 0.0f, 0.0f, 0.0f, -2.0f, -4.0f, 0.0f, 600u, 5u },                  /* Malebolge ring f241_check01: U -2 V -4
+                                                                                 / 600 f = half the battle's speed (user
+                                                                                 2026-12-06; game: 300 f, measured live) */
     { 223u, 0.0f, 1558.4f, -4985.6f, 0.0f, -1.0f, 0.0f, 1000u, 0u },          /* inner ring (BG02), 1 turn / 12 s */
     { 223u, 3329.1f, 525.3f, -4872.0f, 0.97f, 0.12f, 0.22f, 1200u, 0u },       /* floor02 / parts02c pieces */
     { 223u, -3295.1f, 525.3f, -5280.5f, -0.97f, 0.12f, -0.22f, 1200u, 0u },
@@ -2078,7 +2356,9 @@ static void bd_tick(u32 st, u32 maj) {
     volatile u32 *mb = (volatile u32 *)BD_MBOX;      /* +0 magic +4 want +8 stage +0xC floor; +0x40/+0x44 task caches */
     /* backdrop stage per block (bdrop.c STG): Thebel 251, Arqa 222, Yabbashah 223 (confirmed live); 224-226 = the
      * battle stages of Tziah / Harabah / Adamah by name (UNCONFIRMED until their first battle) */
-    u32 stage = maj == 21u ? 251u : (maj >= 22u && maj <= 26u) ? 200u + maj : 0u;
+    /* The Answer's Abyss (2026-12-06): Malebolge 41 -> stage 241 CONFIRMED live (battle field 241/1); 42-45 -> 242-245
+     * by the same pattern (UNCONFIRMED; bdrop only loads stages in its STG table) */
+    u32 stage = maj == 21u ? 251u : ((maj >= 22u && maj <= 26u) || abyss_maj(maj)) ? 200u + maj : 0u;
     u32 want = 0, floor = 0;
     if ((st & 1u) && stage && player_model()) {
         u32 n = find_task("automatic dungeon", mb[0x44 / 4]);   /* (name cut to 16 chars in the record) */
@@ -2088,7 +2368,8 @@ static void bd_tick(u32 st, u32 maj) {
         /* floor 0 = dungeon task not readable (arrival, battle start): NOT "no guardian". 2026-11-22 pnach run:
          * want flickered to 1 on arriving at Arqa 25F (guardian), the boot pack request was made and held. */
         want = floor ? 1u : 0u;
-        for (u32 k = 0; k < sizeof(GUARD); k++) if (floor == GUARD[k]) want = 0;
+        if (!abyss_maj(maj))                         /* Tartarus floor numbers (the Abyss counts its own floors) */
+            for (u32 k = 0; k < sizeof(GUARD); k++) if (floor == GUARD[k]) want = 0;
     }
     if (mb[0] != BD_MB_MAGIC) { for (u32 k = 0; k < 0x40 / 4; k++) mb[k] = 0; mb[0] = BD_MB_MAGIC; }
     if (!want) bd_drop_req(mb);
@@ -2100,7 +2381,8 @@ static void bd_tick(u32 st, u32 maj) {
      * (32) and field 0/0 (loads). Otherwise bdrop (hook kept until then) destroys the set; it reloads on a floor. */
     u32 tod = RD16(DAY_ADDR + 2u);
     int keep = maj == 0u || (tod == TOD_DARK_HOUR && !movie_script() &&
-                             ((maj >= 21u && maj <= 26u) || maj >= 200u || maj == 32u));
+                             ((maj >= 21u && maj <= 26u) || maj >= 200u || maj == 32u)) ||
+               (ABYSS_ON == 1u && !movie_script() && (abyss_maj(maj) || maj >= 200u));   /* Abyss + its battles */
     u32 drop = (!want && !keep && RD32(BD_CTL_ADDR) == BS_MAGIC && RD32(BD_CTL_ADDR + 0x14u)) ? 1u : 0u;
     if (mb[0x28 / 4] != drop) mb[0x28 / 4] = drop;
     u32 t = find_task("3D Draw Begin", mb[0x40 / 4]);
