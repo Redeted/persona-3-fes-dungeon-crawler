@@ -76,7 +76,7 @@ GRID_ADDR, GMAX = 0x01F14000, 64
 HGT_ADDR, HGT_MAGIC, HNONE = 0x01F18000, 0x31544748, -32768   # floor heights (fpcam.c Heights)
 CHPT_ADDR, CHPT_MAGIC, CHPT_MAX = 0x01F17800, 0x54504843, 16  # 'CHPT' chest-quad points x z stand-off fx fz (fpcam.c ChestPts)
 OFS_ADDR, OFS_MAGIC, OFS_MAX = 0x01F16800, 0x3153464F, 64     # 'OFS1' stand-point offsets {s16 i, j; f32 dx, dz} (fpcam.c CellOfs)
-GRID_VER = 24     # 24 = category-16 interact cells need geometry at the object (empty random chest spots, Tziah 162F); 23 = Abyss pits (guided exits into a square corner quad); 22 = straight stairs short side < 250 if oblong (Harabah 171F 303 x 223); 21 = raised areas up to 260 (Adamah ramp platform 240); 20 = straight stairs long side > 250 (Harabah 297 x 191); 19 = straight raised stairs strips (Harabah spiral stairs); 18 = step edges up to 48 high (Harabah stepped platform); 17 = stand-point offsets for cells with a room corner on the centre (Tziah 142F); 16 = Terminal quads need a non-chest category-3 model (Yabbashah 110F emptied chest spot); 15 ="_red0" glow sheets skipped like "light" (Yabbashah f023_red01); 14 =stairs strips with a short side >= 90 (Yabbashah 495 x 112); 13 =ramp-hole neighbours may differ by up to 50 (riser split in two); 12 = walkmap fills 1-pixel ramp holes (Arqa stairs) + skips backdrop clumps; 11 = off-centre chest quads -> CHPT table + edge blocked; 10 = chest quads found by their item_box model (+0x150 was noise); 9 = chest check quads (+0x150 == 4) are interact cells; 8 = Terminal cells (0x1000, blocked, Cross from the next cell); 7 =only stairs-shaped diagonal triggers; 6 = stairs footprint (cells beside the strip blocked); 5 = guided exits to diagonal triggers (0x800, Tartarus stairs); 4 = interact cells (0x400); 3 = height-aware walkmap (small stairs, raised platforms); header word 7: 1 = walkmap skips weapon clumps; 2 = walkmap sig-checked (no mixed-state grids)
+GRID_VER = 25     # 25 = pits from 400 (Cocytus 445) + edge walls: centre lane or a lane +-60 beside it clear (Abyss 44 diagonal stepped block on a cell corner); 24 = category-16 interact cells need geometry at the object (empty random chest spots, Tziah 162F); 23 = Abyss pits (guided exits into a square corner quad); 22 = straight stairs short side < 250 if oblong (Harabah 171F 303 x 223); 21 = raised areas up to 260 (Adamah ramp platform 240); 20 = straight stairs long side > 250 (Harabah 297 x 191); 19 = straight raised stairs strips (Harabah spiral stairs); 18 = step edges up to 48 high (Harabah stepped platform); 17 = stand-point offsets for cells with a room corner on the centre (Tziah 142F); 16 = Terminal quads need a non-chest category-3 model (Yabbashah 110F emptied chest spot); 15 ="_red0" glow sheets skipped like "light" (Yabbashah f023_red01); 14 =stairs strips with a short side >= 90 (Yabbashah 495 x 112); 13 =ramp-hole neighbours may differ by up to 50 (riser split in two); 12 = walkmap fills 1-pixel ramp holes (Arqa stairs) + skips backdrop clumps; 11 = off-centre chest quads -> CHPT table + edge blocked; 10 = chest quads found by their item_box model (+0x150 was noise); 9 = chest check quads (+0x150 == 4) are interact cells; 8 = Terminal cells (0x1000, blocked, Cross from the next cell); 7 =only stairs-shaped diagonal triggers; 6 = stairs footprint (cells beside the strip blocked); 5 = guided exits to diagonal triggers (0x800, Tartarus stairs); 4 = interact cells (0x400); 3 = height-aware walkmap (small stairs, raised platforms); header word 7: 1 = walkmap skips weapon clumps; 2 = walkmap sig-checked (no mixed-state grids)
 PAD_HOOK, PAD_ORIG = 0x001033F0, 0x0C144678          # jal scePadRead in the game's pad update
 # field control (0x001E0AF8..): action pressed and player not busy (0x001D5C00 getter) -> 0x001D6270(.., 10, -1) =
 # attack swing. 'bnez v0' -> 'b': the action button never swings; chests/talk are handled elsewhere.
@@ -774,10 +774,16 @@ def grid_upload(m, info, d, cell=600.0, ox=0.0, oz=0.0, sigfile=None, dry=False)
         if a1 < a0 or b1 < b0: return 0.0
         return M[b0:b1 + 1, a0:a1 + 1].mean()
     hm = d["h"] if "h" in files else None        # floor height per pixel (walkmap: stairs/platforms)
-    def seg_clear(x0, z0, x1, z1):
+    def lane_clear(x0, z0, x1, z1, off):
+        dx, dz = x1 - x0, z1 - z0; n = math.hypot(dx, dz)
+        ox, oz = (-dz / n * off, dx / n * off) if n > 1 else (0.0, 0.0)
         for t in np.linspace(0.3, 0.7, int(cell / res)):   # walls sit on cell edges; objects at centres don't block
-            i, j = px(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t)
+            i, j = px(x0 + dx * t + ox, z0 + dz * t + oz)
             if 0 <= i < nxf and 0 <= j < nzf and wl[j, i]: return False
+        return True
+    def seg_clear(x0, z0, x1, z1):
+        # centre lane or a lane 60 to either side (gridb.c gb_lane_clear, GRID_VER 25)
+        if not any(lane_clear(x0, z0, x1, z1, o) for o in (0.0, 60.0, -60.0)): return False
         if hm is not None:                         # no ledges: stairs/ramps change ~8 per pixel, ledges jump
             prev = None
             for t in np.linspace(0, 1, int(2 * cell / res) + 1):
@@ -987,12 +993,12 @@ def grid_upload(m, info, d, cell=600.0, ox=0.0, oz=0.0, sigfile=None, dry=False)
                     wall += 1 if win is None or win.any() else 0
                 if wall > len(ts) * 0.5: continue    # a real wall between them (another room)
                 flags[cj, ci] |= (bit << 4) | 0x800; nguide += 1
-    # Abyss pits (2026-12-06, gridb.c same rule): square check quad 450-900 at the corner of 4 cells, Abyss fields only;
+    # Abyss pits (2026-12-06, gridb.c same rule): square check quad 400-900 (was 450; Cocytus 10F pit 445) at the corner of 4 cells, Abyss fields only;
     # open edges between those cells become guided exits into the pit (Up once more, like the stairs)
-    if 41 <= m.read32(m.read32(FLD_MGR_PTR)) <= 47:
+    if m.read32(0x01F13F14) == 1:                  # ABYSS_ON (fpcam gate); FLD_MGR +0 read 71 on Malebolge 7F (safe floor)
         for (tx0, tz0, tx1, tz1) in triggers:
             qw, qh = tx1 - tx0, tz1 - tz0
-            if not (450 < qw < 900 and 450 < qh < 900) or abs(qw - qh) > 0.2 * max(qw, qh): continue
+            if not (400 < qw < 900 and 400 < qh < 900) or abs(qw - qh) > 0.2 * max(qw, qh): continue
             fi, fj = ((tx0 + tx1) / 2 - wx(0)) / cell, ((tz0 + tz1) / 2 - wz(0)) / cell
             if not (0 <= fi < nx and 0 <= fj < nz): continue
             i0, j0 = int(fi), int(fj)

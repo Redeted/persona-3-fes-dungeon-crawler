@@ -514,6 +514,14 @@ static void write_look(Ctl *c, u32 k, const char *name, const float *r, const fl
     /* LOOK: Malebolge (Abyss 41, 2026-12-06): the game's fog on the backdrop (user: blocks too crisp in the pink
        haze), thickened: start -6000 with our 12 K far = ~60 % at 5 K. Set back to off on a block change */
     if (str_eq(name, "M241_002.RMD", 0)) { c->nofog = 0u; c->fogp = -6000.0f; c->zsh = 86.0f; }
+    /* LOOK: Abyss 43 (2026-12-07, user: parts drawn over far walls like Malebolge 3F): same depth band + same fog */
+    if (str_eq(name, "M243_011.RMD", 0)) { c->nofog = 0u; c->fogp = -6000.0f; c->zsh = 86.0f; }
+    /* Abyss 42: shard ring only 0.5-2 K from the camera: Malebolge's -6000 whited it out; 4000 chosen live (user) */
+    if (str_eq(name, "M242_001.RMD", 0)) { c->nofog = 0u; c->fogp = 4000.0f; c->zsh = 86.0f; }
+    /* Abyss 44 (2026-12-08): dome + poles at 3.4-12.5 K like Malebolge / Abyss 43: same start look, tune live */
+    if (str_eq(name, "M244_011.RMD", 0)) { c->nofog = 0u; c->fogp = -6000.0f; c->zsh = 86.0f; }
+    /* Abyss 45 (2026-12-08, Ptolomea): fire-check ring shells 2-7 K + tile blocks 2-4 K, Malebolge start look */
+    if (str_eq(name, "M245_002.RMD", 0)) { c->nofog = 0u; c->fogp = -6000.0f; c->zsh = 86.0f; }
     /* Thebel look (tools/bdrop.py DEFAULTS, user 2026-11-07), by name since 2026-11-22: after an Arqa-first boot the
        Thebel clumps are appended into later slots (they were set on slots 0/1 by the Thebel boot only) */
     if (str_eq(name, "m251_004.RMD", 0)) { c->cysc[k] = 1.5f; c->cyoff[k] = 775.0f; c->bright[k] = 80u; }
@@ -601,10 +609,24 @@ static const char *const N226[1] = { "M226_001.RMD" };
 /* The Answer, Abyss of Time (2026-12-06): Malebolge (field 41) battles on stage 241 (confirmed live). M241_002 = the
    f241_check01 ring (UV scroll, fpcam BS_DEF) + tile blocks; M241_001 (floor light) and the arena world left out */
 static const char *const N241[1] = { "M241_002.RMD" };
+/* Abyss field 43 (2026-12-07, "Malebolge 9F" onward): battles on stage 243/1 (confirmed live). M243_011 = Yabbashah's
+   M223_011 layout re-textured (same 23 frames / 18 atomics; fpcam animates it with the 223 table) */
+static const char *const N243[1] = { "M243_011.RMD" };
+/* Abyss field 42 (2026-12-07): battles on stage 242/1 (confirmed live). M242_001 = the purple shard ring (UV scroll,
+   fpcam BS_DEF); the arena world (grey rings + floor) left out */
+static const char *const N242[1] = { "M242_001.RMD" };
+/* Abyss field 44 (2026-12-08, Cocytus 10F): battles on stage 244/1 (confirmed live, raw 0x000100F4). M244_011 = half
+   dome (untextured, 208/209/255 a128) + 6 lone poles + Tziah's pole group (fpcam BS_DEF bob); arena world left out */
+static const char *const N244[1] = { "M244_011.RMD" };
+/* Abyss field 45 (2026-12-08, Ptolomea 9F): battles on stage 245/1 (confirmed live, raw 0x000100F5). M245_002 = two
+   f245_check01 ring shells (UV scroll) + floating tile blocks (two bob, fpcam BS_DEF); M245_001 (light shaft, 8 tris)
+   and the arena world left out, like Malebolge's M241_001 */
+static const char *const N245[1] = { "M245_002.RMD" };
 typedef struct { u32 stage, n; const char *const *names; } Stage;   /* names[0] = the clump drawn whole */
-#define NSTG 7u
+#define NSTG 11u
 static const Stage STG[NSTG] = { { 251u, 7u, N251 }, { 222u, 1u, N222 }, { 223u, 1u, N223 },
-                                 { 224u, 1u, N224 }, { 225u, 1u, N225 }, { 226u, 1u, N226 }, { 241u, 1u, N241 } };
+                                 { 224u, 1u, N224 }, { 225u, 1u, N225 }, { 226u, 1u, N226 }, { 241u, 1u, N241 },
+                                 { 243u, 1u, N243 }, { 242u, 1u, N242 }, { 244u, 1u, N244 }, { 245u, 1u, N245 } };
 
 static int gb_idle(void) { return RD32(GB_STATE) != 0x31534247u || RD32(GB_STATE + 8u) == 0u; }
 

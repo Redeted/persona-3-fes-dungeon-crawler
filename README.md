@@ -5,8 +5,7 @@ Shin Megami Tensei first-person grid dungeon crawler with a moon-phase cycle, an
 SMT-style **Press Turn** system, with rebalanced game mechanics and enemies. It comes as a single pnach for PCSX2.
 
 > The Journey has been played from start to finish with the mod, but bug reports with savestates are still welcome.
-> The Answer is a work in progress (the Abyss of Time already plays in first person); the Monad block has not been
-> tested.
+> The Answer is now playable, game balance is pending; the Monad block has not been tested.
 
 <p align="center">
   <img src="1.png" alt="Yabbashah in first person" width="49%">

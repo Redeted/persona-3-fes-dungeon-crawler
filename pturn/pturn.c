@@ -1670,7 +1670,9 @@ __attribute__((minsize)) void c_pick(void)
             /* the final Nyx (0x1AD, scripted: AI_Nyx2's fixed Death cycle, the sequence after its 2nd action, Great
                Seal ends it) keeps vanilla turns (user 2026-11-25); in code, so savestates' old Pt lists follow too */
             P->vanilla = listed(P->key, P->except, P->except_n, 16) || P->key == NYX_FINAL_KEY;
-            P->pfirst = guardian(P->key);
+            /* every guardian (guard_key: the list OR flags 0x118A): The Answer's Abyss guardians 0x1EB-0x1F6 carry
+               0x118A but are not in the Journey list, so the list alone let them win the roll (0x1EC, 2026-12-08) */
+            P->pfirst = guard_key(P->key);
             RED->on = RED->key && RED->key == P->key;     /* Red Shadow armed by fpcam for this encounter */
             if (RED->on) RED->battles++;
             RED->key = 0;

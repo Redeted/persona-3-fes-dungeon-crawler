@@ -14,6 +14,8 @@ typedef int s32;
 #define WR32(a,v) (*(volatile u32 *)(a) = (v))
 
 #define FLD_MGR_PTR 0x007CD540u
+/* 1 = the last real field was The Answer's Abyss (41-47); fpcam gate_tick writes it (cfg page tail) */
+#define ABYSS_ON    (*(volatile u32 *)0x01F13F14u)
 
 typedef struct {
     u32   enable;       /* 0 = pass through (original camera)                  */

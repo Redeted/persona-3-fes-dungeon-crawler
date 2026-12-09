@@ -15,7 +15,7 @@
 #define GB_MAGIC      0x31534247u          /* 'GBS1' */
 #define GB_RAISE_MAX  260.0f               /* platforms up to this above the ground (walkmap.py RAISE_MAX; was 230:
                                               Adamah 256F ramp platform at 240 fell back to the ground, 2026-11-24) */
-#define GB_LAYOUT     9u                   /* bump when GBS changes: a stale state is dropped, not trusted */
+#define GB_LAYOUT     10u                  /* bump when GBS changes: a stale state is dropped, not trusted */
 #define RW_MEMFUNCS   0x00960178u          /* malloc(size, hint), free(p), ... */
 #define GAME_MALLOC   0x00104140u
 #define GAME_FREE_LO  0x00100000u
@@ -27,7 +27,7 @@
 #define GB_BRK_MAX    0x01E80000u          /* never let our blocks push the heap toward the modules (0x01F00000); was
                                               0x01D80000 until 2026-11-23: a 10000 x 12400 Thebel 4F (nfin 104920, 9 tile
                                               chunks) needed ~0x01DAE000 and failed 40 times (0x80700) = no grid */
-#define GRID_VER      24u               /* = tools/fpcam.py GRID_VER */
+#define GRID_VER      25u               /* = tools/fpcam.py GRID_VER */
 #define GB_RES        20.0f
 #define GB_NONE       (-1.0e30f)
 #define GB_K          6
@@ -89,6 +89,8 @@ typedef struct {
     /* failure log (2026-11-29: "fails 2" with only the last error kept): last 8 aborts {why | phase << 16, map sig,
        game day << 16 | field major << 8 | minor} ring, n = total. Appended: earlier offsets unchanged */
     u32 elog_n, elog[8][3];
+    u32 nraise;                    /* raised pixels (h > g0 + 100): size of vals / comp since 2026-12-08 */
+    u32 br_pend, br_cur, br_passes; /* field 43 corridor brightening after a battle (gb_br_scan): 1 due, 2 scanning */
 } GBS;
 #define GB ((GBS *)GB_ADDR)
 _Static_assert(sizeof(GBS) <= 0x4000, "GB state over its band");
@@ -360,6 +362,65 @@ __attribute__((noinline)) static int gb_scan(GBS *s, u32 dl) {
     return 1;
 }
 
+/* Brighter corridors (user 2026-12-08, Abyss field 43 = Malebolge 9F+ / Caina): the map is prelit and its geometry
+ * modulates by the material colour (flag 0x40), so every map material (scan list minus the hero / field objects;
+ * backdrop clumps never enter it) gets RGB x 1.42 (180 -> 255, the u8 cap; floor brightness 38 -> 50 live), magenta
+ * ff00ff markers skipped. Done once per material: specular (+0x10, unused by the PS2 renderer; 0 / 0.5 / 1 seen)
+ * becomes BR_MARK, so chest rebuilds and rescans never scale twice. Gate: ABYSS_ON + fpcam's real field 43 */
+#define BR_MARK (-1.4242f)
+static int gb_br_field(void) { return ABYSS_ON == 1u && (cfg.gate_field >> 16) == 43u; }
+__attribute__((noinline, minsize)) static void gb_br_geo(u32 geo) {
+    {
+        if (!ptr_ok(geo)) return;
+        u32 mats = RD32(geo + 0x20), nm = RD32(geo + 0x24);
+        if (!ptr_ok(mats) || nm == 0u || nm >= 64u) return;
+        for (u32 i = 0; i < nm; i++) {
+            u32 mt = RD32(mats + 4u * i);
+            if (!ptr_ok(mt) || RDF(mt + 0x10) == BR_MARK) continue;
+            u32 c = RD32(mt + 4), r = c & 0xFFu, g = (c >> 8) & 0xFFu, b = (c >> 16) & 0xFFu;
+            if (r == 0xFFu && g == 0u && b == 0xFFu) continue;
+            r = (r * 142u + 50u) / 100u; g = (g * 142u + 50u) / 100u; b = (b * 142u + 50u) / 100u;
+            if (r > 255u) r = 255u;
+            if (g > 255u) g = 255u;
+            if (b > 255u) b = 255u;
+            WR32(mt + 4, (c & 0xFF000000u) | (b << 16) | (g << 8) | r);
+            WRF(mt + 0x10, BR_MARK);
+        }
+    }
+}
+__attribute__((noinline, minsize)) static void gb_brighten(GBS *s) {
+    if (!gb_br_field()) return;
+    u32 *L = (u32 *)s->at;
+    for (u32 a = 0; a < s->nat; a++) {
+        u32 cl = L[3 * a + 1];
+        if (cl == s->pclump || gb_objclump(s, cl)) continue;
+        gb_br_geo(RD32(L[3 * a] + 0x18));
+    }
+}
+
+/* After a battle the game loads the floor's map again (fresh materials, original colours; seen 2026-12-08 on Caina 1F:
+ * during the battle only 8 map materials were left) and the grid is not rebuilt (same map): this pass scans RAM like
+ * gb_scan (cursor br_cur, time-budgeted per tick) and brightens every map atomic's materials (gb_br_geo, marked) */
+__attribute__((noinline, minsize)) static int gb_br_scan(GBS *s, u32 dl) {
+    u32 a = s->br_cur;
+    const u32 end = 0x02000000u - 0x50u;
+    while (a < end) {
+        u32 stop = a + 0x8000u;
+        if (stop > end) stop = end;
+        for (; a < stop; a += 4) {
+            if ((RD32(a) & 0xFFFFu) != 1u) continue;
+            u32 fr = RD32(a + 4), geo = RD32(a + 0x18), cl = RD32(a + 0x3C);
+            if (!rptr(fr) || !rptr(geo) || !rptr(cl)) continue;
+            if (RD8(cl) != 2u || RD8(fr) != 0u) continue;
+            if ((a >= BDROP_LO && a < BDROP_HI) || (geo >= BDROP_LO && geo < BDROP_HI)) continue;
+            if (gb_bd_clump(cl) || cl == s->pclump || gb_objclump(s, cl)) continue;
+            gb_br_geo(geo);
+        }
+        if (gb_over(dl)) { s->br_cur = a; return 0; }
+    }
+    return 1;
+}
+
 /* atomics grouped by clump in order of the clump's first atomic (Python dict order), address order inside */
 __attribute__((noinline)) static void gb_order(GBS *s) {
     u32 *L = (u32 *)s->at, *O = (u32 *)s->at2, n = s->nat, o = 0;
@@ -550,6 +611,44 @@ static float gb_pct(float *a, s32 n, float q) {         /* numpy percentile, lin
     return fr >= 0.5f ? a1 - (a1 - a0) * (1.0f - fr) : a0 + (a1 - a0) * fr;
 }
 
+/* 2026-12-08 (GitHub issue #2, "the grid sometimes stops"): g0 used to copy every reached height into vals (nfin x 4
+   B, plus comp the same size: ~690 KB on a 621 x 621 Thebel floor) only for one percentile. When the heap had less
+   room than that the build failed at HPASS (0x80700) on every retry = no grid on the floor. Now an exact radix
+   select over the tiles (histogram in the idle BFS ring), and vals / comp hold only the raised pixels. */
+static u32 gb_key(float v) { union { float f; u32 u; } x; x.f = v; return (x.u & 0x80000000u) ? ~x.u : (x.u | 0x80000000u); }
+static float gb_unkey(u32 k) { union { float f; u32 u; } x; x.u = (k & 0x80000000u) ? (k & 0x7FFFFFFFu) : ~k; return x.f; }
+#define GB_EACH_H(body) do { u16 *D_ = (u16 *)s->dir;                                                    \
+        for (s32 q_ = 0; q_ < s->tnx * s->tnz; q_++) {                                                 \
+            if (!D_[q_]) continue;                                                                     \
+            GTile *t_ = gb_tile(s, (q_ % s->tnx) << 4, (q_ / s->tnx) << 4);                            \
+            for (int l_ = 0; l_ < 256; l_++) { float hv_ = t_->h[l_]; if (hv_ > -1e29f) { body } }     \
+        } } while (0)
+__attribute__((noinline)) static u32 gb_kth(GBS *s, u32 k) {        /* key of the k-th smallest reached height */
+    static const u8 SH[3] = { 21, 10, 0 }, NBIT[3] = { 11, 11, 10 };
+    u32 *H = (u32 *)s->ring, prefix = 0, pmask = 0;
+    for (int p = 0; p < 3; p++) {
+        u32 nb = 1u << NBIT[p], sh = SH[p], m = nb - 1u;
+        for (u32 b = 0; b < nb; b++) H[b] = 0;
+        GB_EACH_H({ u32 key = gb_key(hv_); if ((key & pmask) == prefix) H[(key >> sh) & m]++; });
+        u32 b = 0;
+        for (; b < nb - 1u && k >= H[b]; b++) k -= H[b];
+        prefix |= b << sh; pmask |= m << sh;
+    }
+    return prefix;
+}
+static float gb_g0(GBS *s) {                                         /* = gb_pct(all heights, 0.05) */
+    s32 n = (s32)s->nfin;
+    float r = 0.05f * (float)(n - 1);
+    s32 lo = f2i(r);
+    float fr = r - (float)lo;
+    u32 k0 = gb_kth(s, (u32)lo), le = 0, k1 = 0xFFFFFFFFu;
+    float a0 = gb_unkey(k0);
+    if (lo + 1 >= n) return a0;
+    GB_EACH_H({ u32 key = gb_key(hv_); if (key <= k0) le++; else if (key < k1) k1 = key; });
+    float a1 = le > (u32)lo + 1u ? a0 : gb_unkey(k1);
+    return fr >= 0.5f ? a1 - (a1 - a0) * (1.0f - fr) : a0 + (a1 - a0) * fr;
+}
+
 __attribute__((noinline)) static void gb_hpass(GBS *s) {
     u16 *D = (u16 *)s->dir;
     s->nfin = 0;
@@ -576,7 +675,7 @@ __attribute__((noinline)) static int gb_comp(GBS *s, s32 si, s32 sj) {
     gb_push(s, (u32)sj * (u32)s->nx + (u32)si);
     while (s->rh != s->rt) {
         u32 p = R[s->rh]; s->rh = (s->rh + 1u) & (GB_RING - 1u);
-        if (nc >= s->nfin) return 0;
+        if (nc >= s->nraise) return 0;
         C[nc++] = p;
         s32 j = (s32)(p / (u32)s->nx), i = (s32)p - j * s->nx;
         for (int d = 0; d < 4; d++) {
@@ -825,12 +924,22 @@ static int gb_border_wall(GBS *s, float cx, float cz, float hh) {
             if ((i == a0 || i == a1 || j == b0 || j == b1) && gb_wall(s, i, j)) return 1;
     return 0;
 }
-__attribute__((noinline)) static int gb_seg_clear(GBS *s, float x0, float z0, float x1, float z1) {
+/* walls: the centre lane OR a lane 60 to either side must be clear (GRID_VER 25, Abyss 44 Cocytus 10F: a diagonal
+   stepped block on a 4-cell corner, its sheer sides' tips 30-60 over both centre lines, split the room). A wall
+   across the edge blocks every lane; only a corner grazing the line is passed (the glide clips it by <= 60). */
+__attribute__((noinline)) static int gb_lane_clear(GBS *s, float x0, float z0, float x1, float z1, float off) {
+    float dx = x1 - x0, dz = z1 - z0, n = ee_sqrt(dx * dx + dz * dz);
+    float ox = n > 1.0f ? -dz / n * off : 0.0f, oz = n > 1.0f ? dx / n * off : 0.0f;
     for (int k = 0; k < 40; k++) {
         float t = 0.3f + 0.4f * (float)k / 39.0f;
-        s32 i = gpx(s, x0 + (x1 - x0) * t), j = gpz(s, z0 + (z1 - z0) * t);
+        s32 i = gpx(s, x0 + dx * t + ox), j = gpz(s, z0 + dz * t + oz);
         if (gb_in(s, i, j) && gb_wall(s, i, j)) return 0;
     }
+    return 1;
+}
+__attribute__((noinline)) static int gb_seg_clear(GBS *s, float x0, float z0, float x1, float z1) {
+    if (!gb_lane_clear(s, x0, z0, x1, z1, 0.0f) && !gb_lane_clear(s, x0, z0, x1, z1, 60.0f) &&
+        !gb_lane_clear(s, x0, z0, x1, z1, -60.0f)) return 0;
     int have = 0; float prev = 0.0f;
     for (int k = 0; k <= 80; k++) {
         float t = (float)k / 80.0f;
@@ -1156,12 +1265,13 @@ __attribute__((noinline)) static int gb_grid(GBS *s) {
     /* Abyss pits (2026-12-06, Malebolge 1F: the way down is a square check quad 643 x 641 at floor height centred on
        the corner of 4 cells; entering it drops to the next floor at once). Up from one of those cells toward another
        one = guided exit into the pit (user: Up once more, like Tartarus' stairs): the open edge becomes exit + 0x800,
-       fpcam.c guided_exit glides in. Abyss fields only (FLD_MGR +0 = 41-47); fpcam.py same rule */
+       fpcam.c guided_exit glides in. Abyss fields only = ABYSS_ON (fpcam gate, real field id 41-47); FLD_MGR +0 was
+       wrong: 71 on Malebolge 7F, the safe floor with the save point (2026-12-07). fpcam.py same rule */
     {
-        u32 maj = ptr_ok(RD32(FLD_MGR_PTR)) ? RD32(RD32(FLD_MGR_PTR)) : 0u;
-        for (s32 r = 0; maj >= 41u && maj <= 47u && r < w->ntr; r++) {
+        for (s32 r = 0; ABYSS_ON == 1u && r < w->ntr; r++) {
             float *t = w->tr[r], qw = t[2] - t[0], qh = t[3] - t[1];
-            if (!(qw > 450.0f && qw < 900.0f && qh > 450.0f && qh < 900.0f)) continue;
+            /* 400 (was 450): Abyss 44 Cocytus 10F pit 445 x 444 (2026-12-08); the 376 x 364 pad sits on a cell centre */
+            if (!(qw > 400.0f && qw < 900.0f && qh > 400.0f && qh < 900.0f)) continue;
             if (gabs(qw - qh) > 0.2f * (qw > qh ? qw : qh)) continue;
             float fi = ((t[0] + t[2]) * 0.5f - WX(0)) / cell, fj = ((t[1] + t[3]) * 0.5f - WZ(0)) / cell;
             if (!(fi >= 0.0f && fj >= 0.0f && fi < (float)nx && fj < (float)nz)) continue;
@@ -1290,19 +1400,16 @@ static void gb_abort(GBS *s, u32 why) {
         u32 *e = s->elog[s->elog_n & 7u], fld = RD32(0x0086AFC0u);
         e[0] = s->last_err; e[1] = s->sig; e[2] = (RD32(0x0083679Cu) << 16) | ((fld & 0xFFu) << 8) | ((fld >> 16) & 0xFFu);
         s->elog_n++;
+        /* 2026-12-08: a failed build restarted on the next pad read, every ~2 s for good (issue #2: fps down, the
+           heap never got a breath). Wait ~1 s; battle / map-change aborts (0x1000 / 0x2000) are not failures */
+        if (why != 0x1000u && why != 0x2000u) s->retry_wait = 60u;
     }
     s->phase = GB_IDLE;
 }
 
-static int gb_start(GBS *s, u32 sig, u32 rebuild) {
-    u32 mgr = RD32(FLD_MGR_PTR), tbl = ptr_ok(mgr) ? RD32(mgr + 8) : 0;
-    if (!ptr_ok(tbl)) return 0;
-    u32 obj = RD32(tbl + 4), model = ptr_ok(obj) ? RD32(obj + 0x128) : 0;
-    if (!ptr_ok(model)) return 0;
-    s->P[0] = RDF(model + 0x30); s->P[1] = RDF(model + 0x34); s->P[2] = RDF(model + 0x38);
+/* hero clump + clumps of every field object's model (+ party / Shadow weapons): never map geometry */
+__attribute__((noinline)) static void gb_objs(GBS *s, u32 tbl, u32 model) {
     s->pclump = RD32(model + 0xDC);
-    s->fl = s->P[1];
-    /* clumps of every field object's model (+ party / Shadow weapons) */
     s->nobjc = 0;
     for (u32 cat = 0; cat < 22; cat++) {
         u32 o = RD32(tbl + 4 * cat);
@@ -1317,6 +1424,16 @@ static int gb_start(GBS *s, u32 sig, u32 rebuild) {
             }
         }
     }
+}
+static int gb_start(GBS *s, u32 sig, u32 rebuild) {
+    u32 mgr = RD32(FLD_MGR_PTR), tbl = ptr_ok(mgr) ? RD32(mgr + 8) : 0;
+    if (!ptr_ok(tbl)) return 0;
+    u32 obj = RD32(tbl + 4), model = ptr_ok(obj) ? RD32(obj + 0x128) : 0;
+    if (!ptr_ok(model)) return 0;
+    s->P[0] = RDF(model + 0x30); s->P[1] = RDF(model + 0x34); s->P[2] = RDF(model + 0x38);
+    s->fl = s->P[1];
+    s->br_pend = 0;                                  /* this build brightens (gb_brighten) */
+    gb_objs(s, tbl, model);
     s->nchunk = 0;
     s->at = gb_malloc(s, GB_MAXAT * 12);
     s->at2 = gb_malloc(s, GB_MAXAT * 12);
@@ -1334,7 +1451,9 @@ static void gb_step(GBS *s, u32 dl) {
         if (gb_scan(s, dl)) { s->phase = GB_ORDER; }
         break;
     case GB_ORDER:
+        gb_brighten(s);                                        /* field 43 corridors (before the order swap) */
         gb_order(s); s->cur = 0; s->phase = GB_BOUNDS;
+        gb_free_one(s, s->at2); s->at2 = 0;                     /* order scratch only (2026-12-08) */
         break;
     case GB_BOUNDS:
         if (gb_bounds(s, dl)) {
@@ -1375,24 +1494,22 @@ static void gb_step(GBS *s, u32 dl) {
         gb_hpass(s);
         s->anyh = s->nfin != 0;
         if (s->anyh) {
-            s->vals = gb_malloc(s, s->nfin * 4u + 16u); s->comp = gb_malloc(s, s->nfin * 4u + 16u);
+            s->g0 = gb_g0(s);                         /* g0 = 5th percentile of Hv */
+            const float rmin = s->g0 + 100.0f;
+            u32 nr = 0;
+            GB_EACH_H({ if (hv_ > rmin) nr++; });
+            s->nraise = nr;
+            s->vals = gb_malloc(s, nr * 4u + 16u); s->comp = gb_malloc(s, nr * 4u + 16u);
             if (!s->vals || !s->comp) { gb_abort(s, 0x700u); return; }
-            /* g0 = 5th percentile of Hv */
-            float *V = (float *)s->vals; u32 n = 0; u16 *D = (u16 *)s->dir;
-            for (s32 q = 0; q < s->tnx * s->tnz; q++) {
-                if (!D[q]) continue;
-                GTile *t = gb_tile(s, (q % s->tnx) << 4, (q / s->tnx) << 4);
-                for (int loc = 0; loc < 256; loc++) if (t->h[loc] > -1e29f && n < s->nfin) V[n++] = t->h[loc];
-            }
-            s->g0 = gb_pct(V, (s32)n, 0.05f);
             s->cur = 0; s->phase = GB_COMP;
-        } else s->phase = GB_HOLES;
+        } else { gb_free_one(s, s->ring); s->ring = 0; s->phase = GB_HOLES; }
         break;
     case GB_COMP:
         if (gb_comps(s, dl)) {
             if (s->err & 32u) { gb_abort(s, 0x800u); return; }
             gb_free_one(s, s->comp); gb_free_one(s, s->vals);   /* only gb_comp uses them: lower peak for GWork */
-            s->comp = s->vals = 0;
+            gb_free_one(s, s->ring);                            /* last BFS user (2026-12-08): GWork can take its hole */
+            s->comp = s->vals = s->ring = 0;
             s->phase = GB_FINAL;
         }
         break;
@@ -1444,6 +1561,7 @@ static void gb_tick(int active) {
     }
     u32 model = active ? player_model() : 0;
     if (!active || !cfg.gb_on || !model) {             /* battle, menus, events, gate off: no build */
+        if (RD32(0x007CE3ECu)) s->br_pend = 1u;      /* battle object: the map is reloaded after it */
         if (s->phase != GB_IDLE) gb_abort(s, 0x1000u);
         s->stable = 0; s->field_n = 0;
         return;
@@ -1469,6 +1587,19 @@ static void gb_tick(int active) {
     if (s->phase == GB_HELD) {
         if (cfg.gb_on != 3u) { gb_free_all(s); s->phase = GB_IDLE; s->keep = 0; }
         return;
+    }
+    if (s->phase == GB_IDLE && s->br_pend) {            /* field 43 brightening after a battle (same map) */
+        if (!gb_br_field() || !cur || GR->magic != GMAGIC || GR->sig != cur) s->br_pend = 0;   /* new map: the build does it */
+        else if (s->stable >= 8u && s->field_n >= 30u) {
+            if (s->br_pend == 1u) {
+                u32 mgr = RD32(FLD_MGR_PTR), tbl = ptr_ok(mgr) ? RD32(mgr + 8) : 0;
+                if (!ptr_ok(tbl)) return;
+                gb_objs(s, tbl, model);
+                s->br_cur = 0x00100000u; s->br_pend = 2u;
+            }
+            if (gb_br_scan(s, gb_cyc() + cfg.gb_budget)) { s->br_pend = 0; s->br_passes++; }
+            return;
+        }
     }
     if (s->phase != GB_IDLE) {
         if (cur != s->sig) { gb_abort(s, 0x2000u); return; }

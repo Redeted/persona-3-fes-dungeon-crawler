@@ -20,11 +20,11 @@ F = (["magic", "layout", "phase", "sig", "cur", "cur2", "err", "ticks", "rebuild
         "builds", "fails", "last_ticks", "last_cycles", "cyc", "last_err", "nwalk", "nexit", "nguide", "nobj", "ninter",
         "nterm", "ntrig", "ndiag", "lost", "ncp"] + ["cqs%d" % k for k in range(16)] + ["cqn%d" % k for k in range(16)]
      + ["cq_next"] + ["cqid%d" % k for k in range(128)] + ["pcyc%d" % k for k in range(16)] + ["keep"]
-     + ["elog_n"] + ["elog%d_%s" % (k, w) for k in range(8) for w in ("err", "sig", "where")])
+     + ["elog_n"] + ["elog%d_%s" % (k, w) for k in range(8) for w in ("err", "sig", "where")] + ["nraise"])
 FLOATS = {"lo0", "lo1", "lo2", "hi0", "hi1", "hi2", "P0", "P1", "P2", "fl", "g0", "hmin", "hmax"}
 SHOW = ["phase", "sig", "builds", "fails", "last_err", "last_ticks", "last_cycles", "err", "nat", "ntri", "ntile", "nov",
         "nx", "nz", "fl", "g0", "hmin", "hmax", "nfin", "nwalk", "nexit", "nguide", "nobj", "ninter", "nterm", "ntrig",
-        "ndiag", "ncp", "lost", "retries", "rebuild_floor", "stable", "field_n"]
+        "ndiag", "ncp", "nraise", "lost", "retries", "rebuild_floor", "stable", "field_n"]
 
 
 def gb_state(m):

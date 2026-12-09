@@ -542,8 +542,8 @@ static void guided_exit(Grid *g, s32 fi, s32 fj) {
         if (cx - fx > r || fx - cx > r || cz - fz > r || fz - cz > r) continue;
         float ux = x[1] - x[0], uz = z[1] - z[0], vx = x[2] - x[0], vz = z[2] - z[0];
         float lu2 = ux * ux + uz * uz, lv2 = vx * vx + vz * vz;
-        if (lu2 > 202500.0f && lv2 > 202500.0f && lu2 < 1.44f * lv2 && lv2 < 1.44f * lu2) {
-            /* Abyss pit (square quad > 450 at a cell corner, gridb.c): glide INTO it, 160 short of its centre on the
+        if (lu2 > 160000.0f && lv2 > 160000.0f && lu2 < 1.44f * lv2 && lv2 < 1.44f * lu2) {
+            /* Abyss pit (square quad > 400 at a cell corner, gridb.c; Cocytus 10F 445): glide INTO it, 160 short of its centre on the
                line from the hero's cell (entering drops to the next floor at once, no press needed) */
             float dx = cx - hx, dz = cz - hz, d = ee_sqrt(dx * dx + dz * dz);
             if (!(d > 200.0f)) return;
@@ -590,6 +590,44 @@ static int term_stand(Grid *g, s32 d, float fx, float fz, float *bx, float *bz) 
         if (!(back > 40.0f)) back = 40.0f;
         if (DX[d] != 0.0f) { *bx = cx - DX[d] * back; *bz = fz; }   /* along x: keep the hero's z line */
         else               { *bz = cz - DZ[d] * back; *bx = fx; }
+        return 1;
+    }
+    return 0;
+}
+
+/* check quad in the front half of the hero's own cell (2026-12-07, Malebolge 8F door after the boss: quad 0x3401
+ * 338 x 212, centre 173 ahead, no model, so gridb leaves it walkable and nothing reached it). The game takes the check
+ * only from inside the quad (probed live: glide 44 in, Cross -> Fuuka "This door... I wonder where it leads...").
+ * Window: centre 0.05-0.45 cell ahead, < 0.25 cell sideways, both sides 150-600 (Terminals / pits / stairs are
+ * elsewhere). Stand point: the hero's line, min(140, half depth - 40) short of the centre (term_stand rule).
+ * Abyss: the window starts 0.25 cell BEHIND the cell centre (2026-12-08, Cocytus 8F teleporter "come back to the
+ * Desert of Doors?": quad 0x3401 376 x 364 centred on the hero's own walkable dead-end cell, no model; at the centre
+ * the game ignores Cross, 140 short of it the prompt opens, probed live). Tartarus keeps 0.05 (emptied chest spots). */
+static int quad_ahead(Grid *g, float ax, float az, float *bx, float *bz) {
+    u32 mgr = RD32(FLD_MGR_PTR);
+    if (!ptr_ok(mgr) || !ptr_ok(RD32(mgr + 8))) return 0;
+    s32 d = g->dir;
+    u32 o = RD32(RD32(mgr + 8) + 13 * 4);
+    for (u32 k = 0; ptr_ok(o) && k < 64; o = RD32(o + 0xF8), k++) {
+        float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+        for (s32 i = 0; i < 4; i++) {
+            float x = RDF(o + 0x11C + 12 * i), z = RDF(o + 0x124 + 12 * i);
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (z < z0) z0 = z;
+            if (z > z1) z1 = z;
+        }
+        float w = x1 - x0, h = z1 - z0;
+        if (!(w > 150.0f && w < 600.0f && h > 150.0f && h < 600.0f)) continue;   /* NaN-safe */
+        float cx = (x0 + x1) * 0.5f, cz = (z0 + z1) * 0.5f, dx = cx - ax, dz = cz - az;
+        float f = dx * DX[d] + dz * DZ[d], l = dz * DX[d] - dx * DZ[d];
+        if (l < 0.0f) l = -l;
+        if (!(f > g->cell * (ABYSS_ON == 1u ? -0.25f : 0.05f) && f < g->cell * 0.45f && l < g->cell * 0.25f)) continue;
+        float back = (DX[d] != 0.0f ? w : h) * 0.5f - 40.0f;
+        if (back > 140.0f) back = 140.0f;
+        if (!(back > 40.0f)) back = 40.0f;
+        if (DX[d] != 0.0f) { *bx = cx - DX[d] * back; *bz = az; }
+        else               { *bz = cz - DZ[d] * back; *bx = ax; }
         return 1;
     }
     return 0;
@@ -822,6 +860,13 @@ static void grid_frame(unsigned char *buf, int xdown) {
         if (check_obj_ahead(g->ax, g->az, g->dir, g->cell, &ox, &oz) ||
             chest_ahead(g->ax, g->az, g->dir, g->cell, &ox, &oz, &back, fr)) {
             reach_at(g, ox, oz, back, fr);
+            buf[3] |= 0x40u;
+            return;
+        }
+        if (quad_ahead(g, g->ax, g->az, &g->bx, &g->bz)) {   /* door / check quad in this cell's front half */
+            g->xprev = 1;
+            g->lx = g->ax; g->lz = g->az; g->lock = 1;      /* eye stays on the cell, like the Terminal reach */
+            g->phase = G_REACH; g->t = 0; g->dur = 6;
             buf[3] |= 0x40u;
             return;
         }
@@ -1302,7 +1347,7 @@ static int movie_script(void) {
  * First floor seen live: 41/18, time of day 6 (no Dark Hour in The Answer), day 360. Gate: any time, minor < 50.
  * ABYSS_ON = the last real field was the Abyss (41-47): its battles (major >= 200) and floor changes (0/0) keep the
  * battle / split words like the Dark Hour does for Tartarus. */
-#define ABYSS_ON      (*(volatile u32 *)0x01F13F14u)   /* cfg page tail, after EVT_HOLD */
+/* ABYSS_ON (0x01F13F14, cfg page tail after EVT_HOLD): common.h, gridb reads it too */
 
 static int gate_tick(void) {
     if (!cfg.gate_ee) return 1;
@@ -2179,7 +2224,7 @@ static void bd_drop_req(volatile u32 *mb) {
  *   1 spin, but each def takes ONE frame (the two Yabbashah tube halves share a position and turn differently);
  *   2/3 swing path A/B (Yabbashah stair coils): heading 0 -> -360 deg -> 0 at 2 deg/frame (12 s), rows = R_z(h) in
  *     the model's form, position = degree-6 polynomial of s = -h / 360 fitted to the battle. The file pose is s = 1;
- *   4 bob: file matrix, position y - ay x cos(2 pi t / 360) (Tziah pole group parent, battle on 115F 2026-11-24:
+ *   4 bob: file matrix, position y + az - ay x cos(2 pi t / P), P = mdeg or 360, az = centre offset (Tziah pole group parent, battle on 115F 2026-11-24:
  *     local y -100..+100 every 12 s about the file's 0, max error 6; recording in the respective notes file);
  *   5 UV scroll: every material of the stage's clumps with a MatFX UV transform (MatFX data = material +0x1C, type 5
  *     at +0x20, base matrix pointer at +0): the slot holds the UV matrix (material +0x20, the UV-anim plugin's own);
@@ -2193,11 +2238,13 @@ static void bd_drop_req(volatile u32 *mb) {
 #define BD_CTL_ADDR 0x01F44000u
 #define BS_MAGIC    0x31524442u                  /* bdrop Ctl 'BDR1' */
 typedef struct { u32 stage; float x, y, z, ax, ay, az; u32 mdeg, mode; } BsDef;
-#define BS_NDEF 19u
+#define BS_NDEF 26u
 static const BsDef BS_DEF[BS_NDEF] = {
     { 241u, 0.0f, 0.0f, 0.0f, -2.0f, -4.0f, 0.0f, 600u, 5u },                  /* Malebolge ring f241_check01: U -2 V -4
                                                                                  / 600 f = half the battle's speed (user
                                                                                  2026-12-06; game: 300 f, measured live) */
+    { 242u, 0.0f, 0.0f, 0.0f, -1.0f, 1.0f, 0.0f, 400u, 5u },                   /* Abyss 42 shard ring f242_parts_01: U -1
+                                                                                 V +1 / 400 f (game speed, live 2026-12-07) */
     { 223u, 0.0f, 1558.4f, -4985.6f, 0.0f, -1.0f, 0.0f, 1000u, 0u },          /* inner ring (BG02), 1 turn / 12 s */
     { 223u, 3329.1f, 525.3f, -4872.0f, 0.97f, 0.12f, 0.22f, 1200u, 0u },       /* floor02 / parts02c pieces */
     { 223u, -3295.1f, 525.3f, -5280.5f, -0.97f, 0.12f, -0.22f, 1200u, 0u },
@@ -2205,10 +2252,24 @@ static const BsDef BS_DEF[BS_NDEF] = {
     { 223u, -2201.1f, 1083.6f, -3737.7f, 0.97f, -0.12f, -0.22f, 1200u, 0u },
     { 223u, 0.0f, 621.8f, -4985.6f, 0.0f, 1.0f, 0.0f, 250u, 1u },             /* outer tube halves (BG01) */
     { 223u, 0.0f, 621.8f, -4985.6f, 0.0f, -1.0f, 0.0f, 125u, 1u },
+    { 223u, 0.0f, 0.0f, -4985.6f, 0.0f, 0.0f, 0.0f, 0u, 6u },                 /* Abyss 243 (= 223 layout): its frame 6
+                                                                                 grow disc (3840 wide) shares the centre
+                                                                                 frame's spot: hide; the centre frame has
+                                                                                 no atomics and falls through to: */
     { 223u, 0.0f, 0.0f, -4985.6f, 0.0f, 0.0f, 1.0f, 24u, 0u },                /* centre frame (stair set) */
     { 223u, 742.5f, -441.7f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 2u },                /* stair coils, both groups */
     { 223u, -742.5f, 390.9f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 3u },
     { 224u, 113.3f, 0.0f, -4207.0f, 0.0f, 100.0f, 0.0f, 0u, 4u },             /* Tziah pole group: bob +-100 */
+    { 244u, 113.3f, 0.0f, -4207.0f, 0.0f, 100.0f, 0.0f, 1000u, 4u },          /* Abyss 44 pole group: bob +-100 every
+                                                                                 1000 ticks (battle 2026-12-08, max
+                                                                                 error 5.5) */
+    { 244u, 0.0f, -2.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 6u },                     /* Abyss 44 floor disc: hide */
+    { 245u, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 600u, 5u },                    /* Abyss 45 ring shells f245_check01: V +1
+                                                                                 / 600 f = half the battle's 300 (as
+                                                                                 Malebolge's ring, user 2026-12-06) */
+    { 245u, 510.7f, 56.7f, -3002.1f, 0.0f, 250.0f, 250.0f, 300u, 4u },        /* Abyss 45 tile blocks: file y .. +500 / */
+    { 245u, 531.4f, 210.3f, 2851.5f, 0.0f, 150.0f, 150.0f, 300u, 4u },        /* +300 every 300 ticks (battle 2026-12-08,
+                                                                                 fit err 7 / 4.5) */
     { 224u, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 90u, 5u },                     /* Tziah effect sparkles: U 1 / 90 f */
     { 225u, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 160u, 5u },                    /* Harabah BG01: V 1 / 160 f */
     { 226u, 0.0f, 0.0f, 0.0f, 0.0f, 4.0f, 0.0f, 400u, 5u },                    /* Adamah spiral: V 4 / 400 f (file) */
@@ -2245,6 +2306,8 @@ static void bs_sincos(float a, float *sn, float *cs) {    /* a in [-2pi, 2pi] */
 }
 static void bs_find(u32 stage) {
     BS_N = 0;
+    u32 key = stage == 243u ? 223u : stage;          /* Abyss 43's M243_011 = M223_011's frames (2026-12-07, live:
+                                                        ring 1.0 / tubes 0.25 + 0.125 / centre ~0.03 deg per frame) */
     u32 nrmd = RD32(BD_CTL_ADDR + 0x14u);
     for (u32 i = 0; i < nrmd && i < 8u; i++) {
         u32 cl = RD32(BD_CTL_ADDR + 0x58u + 4u * i);
@@ -2254,13 +2317,14 @@ static void bs_find(u32 stage) {
             float x = RDF(f + 0x40), y = RDF(f + 0x44), z = RDF(f + 0x48);
             for (u32 k = 0; k < BS_NDEF && BS_N < BS_NSLOT; k++) {
                 const BsDef *d = &BS_DEF[k];
-                if (d->stage != stage || d->mode == 5u ||
+                if (d->stage != key || d->mode == 5u ||
                     bs_abs(x - d->x) > 2.0f || bs_abs(y - d->y) > 2.0f || bs_abs(z - d->z) > 2.0f)
                     continue;
                 if (d->mode == 6u) {                       /* hide: the atomics on this frame stop rendering */
-                    u32 head = cl + 8u, l = RD32(head);
+                    u32 head = cl + 8u, l = RD32(head), hid = 0;
                     for (u32 na = 0; ptr_ok(l) && l != head && na < 64u; na++, l = RD32(l))
-                        if (RD32(l - 0x40u + 4u) == f) WR32(l - 0x40u, RD32(l - 0x40u) & ~0x00040000u);
+                        if (RD32(l - 0x40u + 4u) == f) { WR32(l - 0x40u, RD32(l - 0x40u) & ~0x00040000u); hid++; }
+                    if (!hid) continue;                    /* no atomics here: later defs may still take the frame */
                     break;
                 }
                 u32 used = 0;
@@ -2280,7 +2344,7 @@ static void bs_find(u32 stage) {
         /* mode 5: UV-transform materials (atomics: clump +8 list, atomic = link - 0x40, geometry +0x18) */
         for (u32 k = 0; k < BS_NDEF; k++) {
             const BsDef *d = &BS_DEF[k];
-            if (d->stage != stage || d->mode != 5u) continue;
+            if (d->stage != key || d->mode != 5u) continue;
             u32 head = cl + 8u, l = RD32(head);
             for (u32 na = 0; ptr_ok(l) && l != head && na < 64u; na++, l = RD32(l)) {
                 u32 g = RD32(l - 0x40u + 0x18u);
@@ -2324,9 +2388,10 @@ static void bs_tick(void) {
         if ((RD32(s->fr) & 0xFFu) != 0u) continue;    /* RwFrame type 0 */
         float m[16] __attribute__((aligned(16))), sn, cs;
         if (d->mode == 4u) {
-            bs_sincos((float)u * (6.2831853f / 360.0f), &sn, &cs);
+            u32 per = d->mdeg ? d->mdeg : 360u;
+            bs_sincos((float)(ctr % per) * (6.2831853f / (float)per), &sn, &cs);
             for (u32 q = 0; q < 12u; q++) m[4u * (q / 3u) + q % 3u] = s->b[q];
-            m[13] -= d->ay * cs;
+            m[13] += d->az - d->ay * cs;
         } else if (d->mode >= 2u) {
             const float (*P)[7] = BS_PATHC[d->mode - 2u];
             bs_sincos(-6.2831853f * sw, &sn, &cs);
