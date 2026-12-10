@@ -21,7 +21,7 @@ import party, combat, notired, pturn, fpcam   # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(ROOT, "build", "release")
 PNACH = os.path.join(OUT_DIR, "94A82AAA_P3FES_Tartarus.pnach")
-VERSION = "0.2.1"
+VERSION = "0.2.3"
 
 
 def _module(name):
@@ -35,7 +35,39 @@ def _code_words(info):
     return [(info["base"] + 4 * i, w) for i, w in enumerate(info["words"][:n])]
 
 
-SHADOW = 0x01F3FC00       # fpcam.c band_ok: checksummed copy of the boot blocks (top of pturn's band)
+HEAP_END = 0x01F00000     # newlib heap limit = bottom of our module band (fpcam base)
+HEAPCAP_SITE = 0x005038B0 # sbrk: jal 0x00503140 (EndOfHeap); delay slot addu s0, v0, a0 (v0 = old break there)
+HEAPCAP_ORIG = (0x0C140C50, 0x00448021)
+# Refusal counter (2026-12-09): the limit test lives in a stub that also counts refusals (debug, read from RAM).
+# Stub in the free page after gridb's code (gridb ends ~0x01F50F74; dev-only previews start at 0x01F52000); its
+# two data words in the cfg page tail (free between ABYSS_ON 0x01F13F14 and TM 0x01F13F20; data page, no code).
+HEAPCAP_STUB = 0x01F51F80
+HEAPCAP_CNT, HEAPCAP_LAST = 0x01F13F18, 0x01F13F1C   # refusals, last refused increment (bytes)
+HEAPCAP_NEW = (0x00448021,                      # addu s0, v0, a0   (new break, BEFORE the call; was the delay slot)
+               0x0C000000 | (HEAPCAP_STUB >> 2))  # jal stub (delay slot = the game's sltu v0, v0, s0: overwritten)
+HEAPCAP_STUB_WORDS = [                          # returns v0 = 1 if the new break s0 passes HEAP_END; ra is restored
+    0x3C010000 | (HEAP_END >> 16),              # lui   at, 0x01F0        by sbrk's epilogue; only at/v0/v1 touched
+    0x0030102B,                                 # sltu  v0, at, s0
+    0x10400006,                                 # beqz  v0, done
+    0x3C010000 | ((HEAPCAP_CNT + 0x8000) >> 16),  # lui at, hi(counters)
+    0x8C230000 | (HEAPCAP_CNT & 0xFFFF),        # lw    v1, lo(cnt)(at)
+    0x00000000,                                 # nop
+    0x24630001,                                 # addiu v1, v1, 1
+    0xAC230000 | (HEAPCAP_CNT & 0xFFFF),        # sw    v1, lo(cnt)(at)
+    0xAC240000 | (HEAPCAP_LAST & 0xFFFF),       # sw    a0, lo(last)(at)  (sbrk's increment)
+    0x03E00008,                                 # done: jr ra
+    0x00000000]                                 # nop
+
+# Ailment / instakill boost passives x1.5 (user 2026-12-10: x1.25 was too weak to earn a skill slot). The roll
+# 0x00305970 multiplies f20 by 1.25f (lui v0, 0x3FA0; mtc1; mul.s f20) per passive: Charm / Poison / Distress /
+# Panic / Fear / Rage Boost 0x250-0x255 (only the one matching the ailment), Hama / Mudo Boost 0x257 / 0x258, then
+# Ailment Boost 0x256 on top (stacks: x2.25 with a matching boost). Elemental damage boosts are elsewhere (unchanged).
+BOOST_SITES = (0x00305D90, 0x00305DC0, 0x00305DF0, 0x00305E20, 0x00305E50, 0x00305E80,   # 0x250-0x255
+               0x00305EB0, 0x00305EE0,                                                   # 0x257, 0x258
+               0x00305F10)                                                               # 0x256 Ailment Boost
+BOOST_ORIG, BOOST_NEW = 0x3C023FA0, 0x3C023FC0   # lui v0, 0x3FA0 (1.25f) -> 0x3FC0 (1.5f)
+
+SHADOW = 0x01F3FC00      # fpcam.c band_ok: checksummed copy of the boot blocks (top of pturn's band)
 SH_MAGIC = 0x31444853     # 'SHD1'
 
 
@@ -62,6 +94,20 @@ def collect(no_pturn=False):
         add("No More Tired (code)", 1, a, new)
     for a in notired.WORDS:
         add("No More Tired (condition words, Cooper941's cheat)", 1, a, 0)
+    # heap cap (2026-12-09): crt0 SetupHeap(0x009ACC80, -1) ends the newlib heap at the main stack (0x01F60000), so
+    # the top 384 KB of the heap IS our module band. A field texture dict placed at the heap top once reached
+    # 0x01F08F08 over fpcam's code and the game crashed. newlib sbrk (0x00503860) compares the new break with
+    # EndOfHeap (syscall 0x3E, its only call site): the limit is 0x01F00000 instead, so malloc returns NULL there.
+    g = "heap cap (newlib heap ends below the module band)"
+    add(g, 1, HEAPCAP_SITE, HEAPCAP_NEW[0], "sbrk: new break first (was the jal's delay slot)")
+    add(g, 1, HEAPCAP_SITE + 4, HEAPCAP_NEW[1], "sbrk: jal heap-cap stub instead of EndOfHeap")
+    for i, w in enumerate(HEAPCAP_STUB_WORDS):
+        add(g, 1, HEAPCAP_STUB + 4 * i, w, "stub: limit 0x%08X, counts refusals" % HEAP_END if i == 0 else "")
+    add(g, 0, HEAPCAP_CNT, 0, "refusal counter (debug)")
+    add(g, 0, HEAPCAP_LAST, 0, "last refused increment")
+    for i, a in enumerate(BOOST_SITES):
+        add("ailment boosts x1.5", 1, a, BOOST_NEW, "boost passive 0x%03X: 1.25f -> 1.5f" % (0x250, 0x251, 0x252,
+            0x253, 0x254, 0x255, 0x257, 0x258, 0x256)[i])
     # --- pturn: module first, then the hooks into it ---
     pi = _module("pturn")
     sym = lambda k: int(pi["symbols"][k], 16) if isinstance(pi["symbols"][k], str) else pi["symbols"][k]
@@ -139,6 +185,9 @@ def collect(no_pturn=False):
         sys.exit("gridb module not at 0x01F46000 (fpcam.c GB_MOD)")
     for a, w in _code_words(gi):
         add("gridb module", 1, a, w)
+    gend = gi["base"] + gi["sizes"].get(".text", 0) + gi["sizes"].get(".rodata", 0)
+    if gend > (HEAPCAP_STUB & ~0xFFF):
+        sys.exit("gridb code ends at 0x%08X, in the heap-cap stub's page 0x%08X" % (gend, HEAPCAP_STUB & ~0xFFF))
     return out
 
 

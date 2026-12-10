@@ -1270,7 +1270,7 @@ static void ail_sync(void)
     }
 }
 
-static AilEnt *ail_ent(u32 stats, int make)
+__attribute__((noinline, minsize)) static AilEnt *ail_ent(u32 stats, int make)
 {
     for (u32 i = 0; i < AIL_N; i++) if (AIL->e[i].stats == stats) return &AIL->e[i];
     if (!make) return 0;
@@ -1287,6 +1287,17 @@ static float sqrt_nr(float x)
     float g = x > 1.0f ? x : 1.0f;
     for (int i = 0; i < 24; i++) g = 0.5f * (g + x / g);
     return g;
+}
+
+/* Ailment-free fights (user 2026-12-09): no knock-downs / All-out here, so in these battles the SMT V repeat
+ * resistance (Res, c_f10) is off and enemy Poison is fully vanilla (psn_unit: lasts until cured, damage after each
+ * action, Beast Eye's extra actions included). Per boss, added as the user meets them. 0x1EF = Abyss guardian
+ * (Cocytus, enemies 0x67 / 0xA7 / 0x87). Guardian Null/Repel/Drain on ailments still counts as neutral (c_aff). */
+static const unsigned short AIL_FREE[] = { 0x1EF };
+__attribute__((noinline)) static int ail_free(u32 key)
+{
+    for (u32 i = 0; i < sizeof AIL_FREE / sizeof AIL_FREE[0]; i++) if (AIL_FREE[i] == key) return 1;
+    return 0;
 }
 
 u32 c_aff(u32 tgt, u32 elem)
@@ -1318,7 +1329,8 @@ __attribute__((minsize)) void c_f10(void)
         else root = sqrt_nr(r) + 0.275f;
         float res = A;
         s32 b = low_bit8(RD32(F_MASK));
-        AilEnt *en = (b >= 0 && ptr_ok(tgt)) ? ail_ent(tgt, 0) : 0;
+        u32 B = RD32(BATTLE_PTR);
+        AilEnt *en = (b >= 0 && ptr_ok(tgt) && !(ptr_ok(B) && ail_free(battle_key(B)))) ? ail_ent(tgt, 0) : 0;
         if (en) { res = A - (float)en->cnt[b] * (2.0f * A + 1.0f) / 10.0f; if (res < 0.0f) res = 0.0f; }
         float why = 1.0f;
         if (skill < 0x1D0u && ptr_ok(att) && ptr_ok(tgt) && (RD16(att) & 4u) && !(RD16(tgt) & 4u) &&
@@ -1369,11 +1381,18 @@ u32 c_dekx(u32 st, u32 k)
  *   phase (user 2026-11-30: a Dragon Eye cast counts as that action).
  * So: poisoned on the party's turn, enemy acts + poison damage once, party's turn, enemy's next turn = Poison gone.
  * A fresh infliction (c_ailapp) or a turn start that finds it unpoisoned forgets the unit. Party members keep vanilla
- * Poison. State + debug at 0x01F34A00. */
+ * Poison. State + debug at 0x01F34A00.
+ * Rage (bit 0x10, user 2026-12-09: an enraged guardian took far too much damage) gets the same one-turn rule with its
+ * own phase memory (rph): kept for its first acting phase, cleared at its turn start in a later phase, BEFORE the
+ * BAD check (Rage is in its mask 0x10037F), so that turn is a normal one. Rage damage-taken / plain attacks stay
+ * vanilla while it lasts. AIL_FREE keys keep vanilla Poison AND Rage (psn_unit). */
 #define PSN_ADDR   0x01F34A00u
-#define PSN_MAGIC  0x324E5350u   /* 'PSN2' */
+#define PSN_MAGIC  0x334E5350u   /* 'PSN3' (rph added) */
 #define PSN_N      8u
-typedef struct { u32 magic, battle, st[PSN_N], ph[PSN_N], dph[PSN_N], starts, cures, last, dmg_ok, dmg_skip, calls; } PsnSt;
+#define AIL_RAGE   0x10u
+#define AIL_PSN    0x80u
+typedef struct { u32 magic, battle, st[PSN_N], ph[PSN_N], dph[PSN_N], starts, cures, last, dmg_ok, dmg_skip, calls;
+                 u32 rph[PSN_N], rcures, rlast; } PsnSt;
 #define PSN ((PsnSt *)PSN_ADDR)
 _Static_assert(AIL_ADDR + sizeof(Ail) <= PSN_ADDR, "Ail runs into PSN");
 _Static_assert(PSN_ADDR + sizeof(PsnSt) <= 0x01F34C00u, "PSN runs into Arrows");
@@ -1389,10 +1408,15 @@ static void psn_sync(u32 B)
     }
 }
 
-static void psn_forget(u32 st)
+/* forget one ailment's turn memory for a unit (bits: AIL_PSN and / or AIL_RAGE); the slot frees when both are gone */
+__attribute__((noinline, minsize)) static void psn_forget(u32 st, u32 bits)
 {
     if (PSN->magic != PSN_MAGIC) return;
-    for (u32 i = 0; i < PSN_N; i++) if (PSN->st[i] == st) { PSN->st[i] = 0; PSN->ph[i] = 0; PSN->dph[i] = 0; }
+    for (u32 i = 0; i < PSN_N; i++) if (PSN->st[i] == st) {
+        if (bits & AIL_PSN) { PSN->ph[i] = 0; PSN->dph[i] = 0; }
+        if (bits & AIL_RAGE) PSN->rph[i] = 0;
+        if (!PSN->ph[i] && !PSN->dph[i] && !PSN->rph[i]) PSN->st[i] = 0;
+    }
 }
 
 __attribute__((minsize)) u32 c_ailapp(u32 skill, u32 att, u32 tgt, u32 hit)
@@ -1402,7 +1426,7 @@ __attribute__((minsize)) u32 c_ailapp(u32 skill, u32 att, u32 tgt, u32 hit)
     if ((r & 0xFFu) && ptr_ok(tgt) && (RD16(tgt) & 4u) && ptr_ok(B) && battle_key(B) == STREGA_KEY) {
         r &= ~0xFFu; STREGA_BLOCKS++;                      /* Takaya + Jin: no ailment lands (any skill, any base) */
     }
-    if ((r & 0x80u) && ptr_ok(tgt)) psn_forget(tgt);       /* fresh Poison: its two turns start over */
+    if ((r & (AIL_PSN | AIL_RAGE)) && ptr_ok(tgt)) psn_forget(tgt, r);   /* fresh Poison / Rage: its turns start over */
     s32 b = low_bit8(r);
     if (b >= 0 && ptr_ok(tgt)) {
         ail_sync();
@@ -1432,7 +1456,8 @@ __attribute__((section(".text.tail"))) static u32 psn_unit(u32 unit)
 {
     u32 B = RD32(BATTLE_PTR);
     PSN->calls++;                                         /* debug only (valid once psn_sync ran this battle) */
-    if (!ptr_ok(unit) || !pt_live(B) || P->side != 1 || side_of(unit) != 1 || !guard_key(P->key)) return 0;
+    if (!ptr_ok(unit) || !pt_live(B) || P->side != 1 || side_of(unit) != 1 || !guard_key(P->key) || ail_free(P->key))
+        return 0;                                         /* ail_free: vanilla Poison */
     u32 st = stats_of(unit);
     if (!ptr_ok(st)) return 0;
     psn_sync(B);
@@ -1443,7 +1468,9 @@ __attribute__((section(".text.tail"))) static s32 psn_slot(u32 st, int make)
 {
     for (u32 i = 0; i < PSN_N; i++) if (PSN->st[i] == st) return (s32)i;
     if (!make) return -1;
-    for (u32 i = 0; i < PSN_N; i++) if (!PSN->st[i]) { PSN->st[i] = st; PSN->ph[i] = 0; PSN->dph[i] = 0; return (s32)i; }
+    for (u32 i = 0; i < PSN_N; i++) if (!PSN->st[i]) {
+        PSN->st[i] = st; PSN->ph[i] = 0; PSN->dph[i] = 0; PSN->rph[i] = 0; return (s32)i;
+    }
     return -1;                                            /* table full (max 5 enemies): vanilla */
 }
 
@@ -1453,16 +1480,24 @@ __attribute__((section(".text.tail"), minsize)) u32 c_psnst(u32 unit)
     u32 st = psn_unit(unit);
     if (st) {
         PSN->starts++;
-        if (!(RD32(st + 0xC) & 0x80u)) psn_forget(st);
-        else {
-            s32 k = psn_slot(st, 1);
-            if (k >= 0) {
-                if (!PSN->ph[k]) PSN->ph[k] = P->phases;  /* first acting phase: keeps it */
-                else if (PSN->ph[k] != P->phases) {       /* a later phase: Poison gone before it acts */
-                    ((void (*)(u32, u32))ST_CLEAR)(st, 0x80u);
-                    psn_forget(st);
-                    PSN->cures++; PSN->last = st;
-                }
+        u32 s = RD32(st + 0xC);
+        if (!(s & AIL_PSN)) psn_forget(st, AIL_PSN);
+        if (!(s & AIL_RAGE)) psn_forget(st, AIL_RAGE);
+        s32 k = (s & (AIL_PSN | AIL_RAGE)) ? psn_slot(st, 1) : -1;
+        if (k >= 0 && (s & AIL_PSN)) {
+            if (!PSN->ph[k]) PSN->ph[k] = P->phases;      /* first acting phase: keeps it */
+            else if (PSN->ph[k] != P->phases) {           /* a later phase: Poison gone before it acts */
+                ((void (*)(u32, u32))ST_CLEAR)(st, AIL_PSN);
+                psn_forget(st, AIL_PSN);
+                PSN->cures++; PSN->last = st;
+            }
+        }
+        if (k >= 0 && (s & AIL_RAGE)) {
+            if (!PSN->rph[k]) PSN->rph[k] = P->phases;    /* first acting phase: one enraged turn */
+            else if (PSN->rph[k] != P->phases) {          /* a later phase: Rage gone before the BAD check */
+                ((void (*)(u32, u32))ST_CLEAR)(st, AIL_RAGE);
+                psn_forget(st, AIL_RAGE);
+                PSN->rcures++; PSN->rlast = st;
             }
         }
     }
@@ -1608,11 +1643,29 @@ __attribute__((minsize)) void c_arrow(u32 obj, u32 idx)
  * enemies do not burn turns refreshing a maxed buff. */
 #define HAS_RES_LO  0x002E4520u
 #define HAS_RES_HI  0x002E4A20u
+/* Dekaja / Dekunda with nothing to remove (user 2026-12-10: "Not necessary" on screen, the count reset never ran):
+ * vanilla has(st, 0x1000 / 0x2000) = 1 when no buff (Dekaja) / debuff (Dekunda) level is set, so the action start
+ * (0x002E4604 -> code 5 "Not necessary") refused the cast and the per-target checks (0x002E4874 / 0x002E49C0) skipped
+ * the effect, i.e. pt_dekx in its apply branch never ran. In those skill-result checks a target with SMT V ailment
+ * counts now counts as "something to remove" (AI script checks keep the vanilla answer: enemies do not cast it for
+ * this). Ailment-free fights keep vanilla (their counts do nothing). ail_ent is noinline now (5 callers: inlined
+ * it pushed pturn past the heal shadow). */
+__attribute__((noinline, minsize)) static int ail_has_cnt(u32 st)
+{
+    u32 B = RD32(BATTLE_PTR);
+    if (AIL->magic != AIL_MAGIC || AIL->battle != B || !ptr_ok(B) || ail_free(battle_key(B))) return 0;
+    AilEnt *en = ail_ent(st, 0);
+    if (en) for (u32 b = 0; b < 8u; b++) if (en->cnt[b]) return 1;
+    return 0;
+}
+
 u32 pt_has_orig(u32 st, u32 mask);
-u32 c_has(u32 st, u32 mask, u32 ra)
+__attribute__((minsize)) u32 c_has(u32 st, u32 mask, u32 ra)
 {
     u32 low = mask & 0x3FFu;
     if (ra >= HAS_ICON_LO && ra < HAS_ICON_HI) AR->st = st;          /* the unit the At/Df/Hit panel shows */
+    if (!(mask & 0xFFFu) && (mask & 0x3000u) && ra >= HAS_RES_LO && ra < HAS_RES_HI && ptr_ok(st) &&
+        P->magic == PMAGIC && P->enable && ail_has_cnt(st)) return 0;
     if (!low || !ptr_ok(st) || P->magic != PMAGIC || !P->enable || (ra >= HAS_ICON_LO && ra < HAS_ICON_HI))
         return pt_has_orig(st, mask);
     if (ra >= HAS_RES_LO && ra < HAS_RES_HI) return 0;

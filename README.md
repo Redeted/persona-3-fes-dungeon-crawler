@@ -6,6 +6,8 @@ SMT-style **Press Turn** system, with rebalanced game mechanics and enemies. It 
 
 > The Journey has been played from start to finish with the mod, but bug reports with savestates are still welcome.
 > The Answer is now playable, game balance is pending; the Monad block has not been tested.
+>
+> Current version: **v0.2.3** ([Releases](../../releases)).
 
 <p align="center">
   <img src="1.png" alt="Yabbashah in first person" width="49%">
