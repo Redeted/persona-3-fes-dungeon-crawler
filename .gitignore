@@ -10,6 +10,8 @@
 !/2.png
 !/3.png
 !/4.png
+!/5.png
+!/6.png
 !/start_keeper_ee.bat
 
 # EE modules: sources and link scripts only (build outputs come from tools/build_module.py)
@@ -38,6 +40,10 @@
 /emoon/*
 !/emoon/emoon.c
 !/emoon/link.ld
+!/fusion/
+/fusion/*
+!/fusion/fusion.c
+!/fusion/link.ld
 
 # tools (build, release, live inspection)
 !/tools/

@@ -109,6 +109,9 @@ COND_SITE, COND_ORIG = 0x0016C920, (0x00041C3C, 0x00031C3F)   # dsll32 v1,a0,0x1
 # Guardian Poison = 2 turns (pturn.c c_psnst / c_psndmg, 2026-11-30). Release pnach only.
 PSNST_SITES, PSNST_ORIG = (0x0028B1CC, 0x0028B7A4), 0x0C0B701C      # START / START HOME: jal 0x002DC070 (BAD check)
 PSNDMG_SITES, PSNDMG_ORIG = (0x00290B18, 0x00294C60, 0x00295968, 0x00295E54, 0x0029648C), 0x0C0B704C  # jal 0x002DC130
+# Guardian Rage damage taken x1.5 (pturn.c c_rage, 2026-12-11): damage calc target-Rage x3 `lui v0,0x4040 ; mtc1 v0,f0 ;
+# nop` -> `jal pt_rage ; daddu a0,s2,zero ; lw v1,0xC(s2)` (the mul.s after them takes $f0). Release pnach only.
+RAGE_SITE, RAGE_ORIG, RAGE_TAIL = 0x00303E90, (0x3C024040, 0x44820000, 0x00000000), (0x0240202D, 0x8E43000C)
 # Hanged Man fall (pturn.c pt_hfall, 2026-12-04): statue-death sequence `lui a0,0x002F ; addiu a0,-0x250` (la 0x002EFDB0,
 # the fall) -> la pt_hfall; once-per-battle navigator line after it skipped (beqz fp -> b). Release pnach only.
 HFALL_LA, HFALL_ORIG = 0x002F130C, (0x3C04002F, 0x2484FDB0)

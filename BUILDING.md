@@ -1,6 +1,6 @@
 # Building from source
 
-The release is one pnach generated from five EE modules written in C and the patch tables in `tools/*.py`.
+The release is one pnach generated from six EE modules written in C and the patch tables in `tools/*.py`.
 A clean checkout rebuilds the published pnach byte for byte.
 
 ## Requirements
@@ -15,6 +15,7 @@ python -I tools/build_module.py --module fpcam
 python -I tools/build_module.py --module gridb
 python -I tools/build_module.py --module pturn
 python -I tools/build_module.py --module bdrop
+python -I tools/build_module.py --module fusion
 python -I tools/release.py build
 ```
 Output: `build/release/94A82AAA_P3FES_Tartarus.pnach`.
@@ -32,8 +33,9 @@ unordered FPU compares to the EE's C.LT/C.LE. It writes `<module>.bin` and `<mod
 | `fpcam` | `0x01F00000` (cfg page `0x01F13000`) | First-person camera, grid movement, HUD, moon, step encounters, EE gate (Dark Hour + Tartarus), band self-heal, Death moon icon (`deathmoon.h`) |
 | `gridb` | `0x01F46000` | Builds each floor's walk grid from the map geometry (`fpcam/gridb.c`, wrapped by `gridb/gridb.c`) |
 | `pturn` | `0x01F35000` (state `0x01F34000`) | Press Turn, buffs, ailments, Dragon/Beast Eye, boss AI patches, skill changes |
-| `bdrop` | `0x01F40000` | Battle-stage backdrops for each Tartarus block |
-| `dmoon` | `0x01F52000` | Dev only: live preview of the Death moon icon (`tools/dmoon_preview.py`), not in the release |
+| `bdrop` | `0x01F40000` | Battle-stage backdrops for each Tartarus block, the Monad and the Abyss of Time |
+| `fusion` | `0x01F52000` (data `0x01F5A000`) | Chosen skill inheritance in fusion: skill list with help texts on the result preview |
+| `dmoon` | `0x01F52000` | Dev only: live preview of the Death moon icon (`tools/dmoon_preview.py`), not in the release (shares `fusion`'s address: never load it with the release pnach) |
 
 Scratch RAM: grid + heights `0x01F14000-0x01F30000`, gridb state `0x01F30000`, heal shadow `0x01F3FC00`.
 Never place keeper-written data in a 4 KB page that holds EE code, and stay out of `0x009D0300-0x009D2777`

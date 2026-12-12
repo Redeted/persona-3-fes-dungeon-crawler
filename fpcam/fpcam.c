@@ -1361,7 +1361,7 @@ static int gate_tick(void) {
         int dark = tod == TOD_DARK_HOUR && day != 15u;
         /* minor >= 50 = a block's fixed dead-end floors (vanilla): Thebel 16F (21, 50), Yabbashah 89F (23, 50) and
            114F (23, 51), 2026-11-24. Random and guardian floors use minor 18 */
-        int active = (dark && maj >= 21u && maj <= 26u && min < 50u) || (abyss_maj(maj) && min < 50u);
+        int active = (dark && maj >= 21u && maj <= 27u && min < 50u) || (abyss_maj(maj) && min < 50u);   /* 27 = Monad */
         int battle = (dark || abyss) && maj >= 200u;
         u32 want = (u32)active | ((u32)battle << 1);
         if (want == st) cfg.gate_off = 0;
@@ -2163,7 +2163,7 @@ static int band_ok(void) {
 
 static void pturn_tick(u32 maj, u32 min, u32 day, u32 st) {
     if (RD32(PT_BASE) != PT_MAGIC) return;
-    wr_if(PT_BASE + 0x3F0u, (((maj >= 21u && maj <= 26u) || abyss_maj(maj)) && min < 50u) ? 1u : 0u);
+    wr_if(PT_BASE + 0x3F0u, (((maj >= 21u && maj <= 27u) || abyss_maj(maj)) && min < 50u) ? 1u : 0u);
     wr_if(PT_BASE + 0x04u, day != 15u ? 1u : 0u);
     if (player_model()) {
         u32 moon = 0;
@@ -2232,13 +2232,15 @@ static void bd_drop_req(volatile u32 *mb) {
  *     BG01: V 1 / 160 frames, recorded in a battle 2026-11-24, see the respective notes file). Our copy's MatFX pointer is 0 (the
  *     game's UV-anim system attaches it; it never runs for our copy): bs_find links it. Tziah "effect" sparkles:
  *     battle 115F 2026-11-24, U +1/90 per frame, V 0;
+ *   7 triangle bob: as 4, but y moves linearly (low -> high -> low, half a period each way; Monad's floating pieces,
+ *     battle 2026-12-11: cosine fit error 47, linear 0);
  *   6 hide: the atomics attached to the matched frame lose rpATOMICRENDER once (bdrop's render skips them; Tziah's
  *     floor disc floor01f sat in front of the corridor floor as a golden band, 2026-11-24). No slot.
  * Slots (frame + base matrix) written with RwFrameTransform (absolute: no drift). */
 #define BD_CTL_ADDR 0x01F44000u
 #define BS_MAGIC    0x31524442u                  /* bdrop Ctl 'BDR1' */
 typedef struct { u32 stage; float x, y, z, ax, ay, az; u32 mdeg, mode; } BsDef;
-#define BS_NDEF 26u
+#define BS_NDEF 29u
 static const BsDef BS_DEF[BS_NDEF] = {
     { 241u, 0.0f, 0.0f, 0.0f, -2.0f, -4.0f, 0.0f, 600u, 5u },                  /* Malebolge ring f241_check01: U -2 V -4
                                                                                  / 600 f = half the battle's speed (user
@@ -2276,8 +2278,15 @@ static const BsDef BS_DEF[BS_NDEF] = {
     { 224u, 0.0f, -2.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 6u },                     /* Tziah floor disc (floor01f): hide */
     { 225u, -252.4f, -330.9f, 1736.2f, 0.0f, 0.0f, 0.0f, 0u, 6u },             /* Harabah glow sheet (grow): hide */
     { 225u, -252.4f, -332.6f, 1753.6f, 0.0f, 0.0f, 0.0f, 0u, 6u },             /* Harabah floor_02: hide (mist) */
-    { 223u, 375.7f, 501.7f, -4982.2f, 0.0f, 0.0f, 0.0f, 0u, 6u } };            /* Yabbashah red01 glow (27 tris, round
+    { 223u, 375.7f, 501.7f, -4982.2f, 0.0f, 0.0f, 0.0f, 0u, 6u },             /* Yabbashah red01 glow (27 tris, round
                                                                                  the camera): hide (75F, 2026-11-29) */
+    { 227u, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 600u, 5u },                   /* Monad ring f227_check01 (M227_004): U -1
+                                                                                 / 600 f = half the battle's 300 (live
+                                                                                 2026-12-11; as Malebolge / Abyss 45) */
+    { 227u, -2909.6f, 56.7f, 175.3f, 0.0f, 250.0f, 250.0f, 300u, 7u },        /* Monad floating pieces (M227_031 f6 / f7):
+                                                                                 file y .. +500 / */
+    { 227u, 2656.0f, 210.3f, 1165.8f, 0.0f, 150.0f, 150.0f, 300u, 7u } };     /* +300 and back every 300 ticks, linear
+                                                                                 (battle 2026-12-11, error 0) */
 static const float BS_PATHC[2][2][7] = {                                  /* x, y coefficients, s^6 .. s^0 */
     { { 27216.491f, -81915.585f, 89192.592f, -41680.045f, 7142.598f, 946.210f, -152.420f },
       { 21727.676f, -58309.825f, 52687.019f, -16147.080f, -938.303f, 50.183f, 496.507f } },
@@ -2387,9 +2396,12 @@ static void bs_tick(void) {
         }
         if ((RD32(s->fr) & 0xFFu) != 0u) continue;    /* RwFrame type 0 */
         float m[16] __attribute__((aligned(16))), sn, cs;
-        if (d->mode == 4u) {
+        if (d->mode == 4u || d->mode == 7u) {
             u32 per = d->mdeg ? d->mdeg : 360u;
-            bs_sincos((float)(ctr % per) * (6.2831853f / (float)per), &sn, &cs);
+            if (d->mode == 7u) {                       /* triangle: 1 -> -1 -> 1 like the cosine, linear */
+                float x = 4.0f * (float)(ctr % per) / (float)per - 2.0f;
+                cs = (x < 0.0f ? -x : x) - 1.0f;
+            } else bs_sincos((float)(ctr % per) * (6.2831853f / (float)per), &sn, &cs);
             for (u32 q = 0; q < 12u; q++) m[4u * (q / 3u) + q % 3u] = s->b[q];
             m[13] += d->az - d->ay * cs;
         } else if (d->mode >= 2u) {
@@ -2421,9 +2433,11 @@ static void bd_tick(u32 st, u32 maj) {
     volatile u32 *mb = (volatile u32 *)BD_MBOX;      /* +0 magic +4 want +8 stage +0xC floor; +0x40/+0x44 task caches */
     /* backdrop stage per block (bdrop.c STG): Thebel 251, Arqa 222, Yabbashah 223 (confirmed live); 224-226 = the
      * battle stages of Tziah / Harabah / Adamah by name (UNCONFIRMED until their first battle) */
+    /* Monad (field 27, Journey, Dark Hour, floor 290 seen): battles on stage 227/1 CONFIRMED live 2026-12-11 (raw
+     * 0x000100E3) */
     /* The Answer's Abyss (2026-12-06): Malebolge 41 -> stage 241 CONFIRMED live (battle field 241/1); 42-45 -> 242-245
      * by the same pattern (UNCONFIRMED; bdrop only loads stages in its STG table) */
-    u32 stage = maj == 21u ? 251u : ((maj >= 22u && maj <= 26u) || abyss_maj(maj)) ? 200u + maj : 0u;
+    u32 stage = maj == 21u ? 251u : ((maj >= 22u && maj <= 27u) || abyss_maj(maj)) ? 200u + maj : 0u;
     u32 want = 0, floor = 0;
     if ((st & 1u) && stage && player_model()) {
         u32 n = find_task("automatic dungeon", mb[0x44 / 4]);   /* (name cut to 16 chars in the record) */
@@ -2446,7 +2460,7 @@ static void bd_tick(u32 st, u32 maj) {
      * (32) and field 0/0 (loads). Otherwise bdrop (hook kept until then) destroys the set; it reloads on a floor. */
     u32 tod = RD16(DAY_ADDR + 2u);
     int keep = maj == 0u || (tod == TOD_DARK_HOUR && !movie_script() &&
-                             ((maj >= 21u && maj <= 26u) || maj >= 200u || maj == 32u)) ||
+                             ((maj >= 21u && maj <= 27u) || maj >= 200u || maj == 32u)) ||
                (ABYSS_ON == 1u && !movie_script() && (abyss_maj(maj) || maj >= 200u));   /* Abyss + its battles */
     u32 drop = (!want && !keep && RD32(BD_CTL_ADDR) == BS_MAGIC && RD32(BD_CTL_ADDR + 0x14u)) ? 1u : 0u;
     if (mb[0x28 / 4] != drop) mb[0x28 / 4] = drop;

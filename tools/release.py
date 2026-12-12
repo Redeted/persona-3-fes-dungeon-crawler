@@ -21,7 +21,7 @@ import party, combat, notired, pturn, fpcam   # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(ROOT, "build", "release")
 PNACH = os.path.join(OUT_DIR, "94A82AAA_P3FES_Tartarus.pnach")
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 
 
 def _module(name):
@@ -33,6 +33,13 @@ def _code_words(info):
     """(addr, word) for .text + .rodata only (cfg/data excluded)"""
     n = (info["sizes"].get(".text", 0) + info["sizes"].get(".rodata", 0) + 3) // 4
     return [(info["base"] + 4 * i, w) for i, w in enumerate(info["words"][:n])]
+
+
+# fusion picker hooks: (site, vanilla word, module symbol, note)
+FUSION_HOOKS = (
+    (0x003D7A8C, 0x0C0F5D3C, "fu_head", "inheritance jal 0x003D74F0 -> fu_head (record + forced choice)"),
+    (0x003D0440, 0x0C0F81A0, "fu_draw", "fclCombineDraw jal 0x003E0680 -> fu_draw (prompt + picker)"),
+    (0x001035B8, 0x0C040C44, "fu_pad", "pad update per port jal 0x00103110 -> fu_pad (picker input, reroll)"))
 
 
 HEAP_END = 0x01F00000     # newlib heap limit = bottom of our module band (fpcam base)
@@ -142,6 +149,8 @@ def collect(no_pturn=False):
     hooks += [(a, JAL("pt_moon"), "Getsu-ei / Zan-ei: Tartarus moon instead of the calendar") for a in pturn.MOON_SITES]
     hooks += [(a, JAL("pt_psnst"), "guardian Poison: gone at its 2nd enemy turn (turn-start BAD check)") for a in pturn.PSNST_SITES]
     hooks += [(a, JAL("pt_psndmg"), "guardian Poison: damage once per enemy turn (poison check)") for a in pturn.PSNDMG_SITES]
+    hooks += [(pturn.RAGE_SITE, JAL("pt_rage"), "guardian Rage: damage taken x1.5 (was x3, damage calc)"),
+              (pturn.RAGE_SITE + 4, pturn.RAGE_TAIL[0], ""), (pturn.RAGE_SITE + 8, pturn.RAGE_TAIL[1], "")]
     hf = sym("pt_hfall")
     hooks += [(pturn.HFALL_LA, 0x3C040000 | ((hf + 0x8000) >> 16), "Hanged Man fall -> all stats -1 + banner (no DOWN)"),
               (pturn.HFALL_LA + 4, 0x24840000 | (hf & 0xFFFF), ""),
@@ -188,6 +197,19 @@ def collect(no_pturn=False):
     gend = gi["base"] + gi["sizes"].get(".text", 0) + gi["sizes"].get(".rodata", 0)
     if gend > (HEAPCAP_STUB & ~0xFFF):
         sys.exit("gridb code ends at 0x%08X, in the heap-cap stub's page 0x%08X" % (gend, HEAPCAP_STUB & ~0xFFF))
+    # chosen skill inheritance (fusion picker, 2026-12-11): module in the band's free tail above the heap-cap stub's
+    # page, its data page FU_DATA 0x01F5A000 (no defaults: the module sets its magic itself)
+    fu = _module("fusion")
+    fs = lambda k: (lambda v: int(v, 16) if isinstance(v, str) else v)(fu["symbols"][k])
+    if fu["base"] != 0x01F52000 or fs("fu_head") != 0x01F52000:
+        sys.exit("fusion module not at 0x01F52000")
+    fend = fu["base"] + fu["sizes"].get(".text", 0) + fu["sizes"].get(".rodata", 0)
+    if fend > 0x01F5A000:
+        sys.exit("fusion code ends at 0x%08X, in its data page 0x01F5A000" % fend)
+    for a, w in _code_words(fu):
+        add("fusion module", 1, a, w)
+    for a, orig, sym_, note in FUSION_HOOKS:
+        add("fusion hooks", 1, a, (3 << 26) | (fs(sym_) >> 2), note)
     return out
 
 

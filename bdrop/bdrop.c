@@ -522,6 +522,12 @@ static void write_look(Ctl *c, u32 k, const char *name, const float *r, const fl
     if (str_eq(name, "M244_011.RMD", 0)) { c->nofog = 0u; c->fogp = -6000.0f; c->zsh = 86.0f; }
     /* Abyss 45 (2026-12-08, Ptolomea): fire-check ring shells 2-7 K + tile blocks 2-4 K, Malebolge start look */
     if (str_eq(name, "M245_002.RMD", 0)) { c->nofog = 0u; c->fogp = -6000.0f; c->zsh = 86.0f; }
+    /* LOOK: Monad (2026-12-11, chosen live with the user): fog OFF like Thebel / Arqa (the Abyss fog -6000 blacked the
+       ring out), depth band 86. Ring x2 (4.85 -> 9.7 K: above the tall corridor walls) at full brightness (grey
+       B4B4B4 a128, unlit: invisible otherwise); M227_031 x2.5 (its arena walls / floor pieces at 1.4-2.8 K drew over
+       the map: now ~3.5-7 K, behind the band) dimmed to 80 like Thebel */
+    if (str_eq(name, "M227_004.RMD", 0)) { c->zsh = 86.0f; c->cscale[k] = 2.0f; c->bright[k] = 255u; }
+    if (str_eq(name, "M227_031.RMD", 0)) { c->cscale[k] = 2.5f; c->bright[k] = 80u; }
     /* Thebel look (tools/bdrop.py DEFAULTS, user 2026-11-07), by name since 2026-11-22: after an Arqa-first boot the
        Thebel clumps are appended into later slots (they were set on slots 0/1 by the Thebel boot only) */
     if (str_eq(name, "m251_004.RMD", 0)) { c->cysc[k] = 1.5f; c->cyoff[k] = 775.0f; c->bright[k] = 80u; }
@@ -622,11 +628,17 @@ static const char *const N244[1] = { "M244_011.RMD" };
    f245_check01 ring shells (UV scroll) + floating tile blocks (two bob, fpcam BS_DEF); M245_001 (light shaft, 8 tris)
    and the arena world left out, like Malebolge's M241_001 */
 static const char *const N245[1] = { "M245_002.RMD" };
+/* Monad (field 27, 2026-12-11): battles on stage 227/1 (confirmed live, raw 0x000100E3). M227_004 = the f227_check01
+   twisted ring (UV scroll), M227_031 = 4 wall07 shells + floating floor pieces (two linear bobs, fpcam BS_DEF mode 7);
+   M227_001 (light sheet), M227_013 (red streaks, one round the camera like Yabbashah's red01) and the arena world
+   (arches) left out. Two clumps: every listed clump of a non-Thebel stage is drawn (stage_tick) */
+static const char *const N227[2] = { "M227_004.RMD", "M227_031.RMD" };
 typedef struct { u32 stage, n; const char *const *names; } Stage;   /* names[0] = the clump drawn whole */
-#define NSTG 11u
+#define NSTG 12u
 static const Stage STG[NSTG] = { { 251u, 7u, N251 }, { 222u, 1u, N222 }, { 223u, 1u, N223 },
                                  { 224u, 1u, N224 }, { 225u, 1u, N225 }, { 226u, 1u, N226 }, { 241u, 1u, N241 },
-                                 { 243u, 1u, N243 }, { 242u, 1u, N242 }, { 244u, 1u, N244 }, { 245u, 1u, N245 } };
+                                 { 243u, 1u, N243 }, { 242u, 1u, N242 }, { 244u, 1u, N244 }, { 245u, 1u, N245 },
+                                 { 227u, 2u, N227 } };
 
 static int gb_idle(void) { return RD32(GB_STATE) != 0x31534247u || RD32(GB_STATE + 8u) == 0u; }
 
@@ -777,6 +789,8 @@ static int stage_tick(Ctl *c) {
     s32 k = cat_find(c, st->names[0]);
     if (k < 0) return 0;
     c->enable = 1u << k;
+    if (st->stage != 251u)                             /* Thebel's other names are props; elsewhere all drawn */
+        for (u32 q = 1; q < st->n; q++) { s32 kq = cat_find(c, st->names[q]); if (kq >= 0) c->enable |= 1u << kq; }
     if (SPIN_REQ != st->stage) SPIN_REQ = st->stage;   /* fpcam bs_tick finds + animates the parts */
     if (st->stage == 251u) { if (c->seed != b->floor || !c->nprops) roll_props(c, 251u, b->floor); }
     else c->nprops = 0;

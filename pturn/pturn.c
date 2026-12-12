@@ -1292,8 +1292,9 @@ static float sqrt_nr(float x)
 /* Ailment-free fights (user 2026-12-09): no knock-downs / All-out here, so in these battles the SMT V repeat
  * resistance (Res, c_f10) is off and enemy Poison is fully vanilla (psn_unit: lasts until cured, damage after each
  * action, Beast Eye's extra actions included). Per boss, added as the user meets them. 0x1EF = Abyss guardian
- * (Cocytus, enemies 0x67 / 0xA7 / 0x87). Guardian Null/Repel/Drain on ailments still counts as neutral (c_aff). */
-static const unsigned short AIL_FREE[] = { 0x1EF };
+ * (Cocytus, enemies 0x67 / 0xA7 / 0x87); 0x1F5 = Abyss guardian (enemies 0x14C / 0x90 / 0x90, user 2026-12-10).
+ * Guardian Null/Repel/Drain on ailments still counts as neutral (c_aff). */
+static const unsigned short AIL_FREE[] = { 0x1EF, 0x1F5 };
 __attribute__((noinline)) static int ail_free(u32 key)
 {
     for (u32 i = 0; i < sizeof AIL_FREE / sizeof AIL_FREE[0]; i++) if (AIL_FREE[i] == key) return 1;
@@ -1515,6 +1516,19 @@ __attribute__((section(".text.tail"))) u32 c_psndmg(u32 unit)
     if (PSN->dph[k] == P->phases) { PSN->dmg_skip++; return 0; }
     PSN->dph[k] = P->phases; PSN->dmg_ok++;
     return r;
+}
+
+/* Guardian Rage damage taken (user 2026-12-11: several allies hit the enraged guardian in one phase, too much):
+ * the damage calc 0x00303130 multiplies damage by 3.0 when the TARGET's stats +0xC has Rage (0x10) (0x00303E7C ..
+ * 0x00303E9C: lui v0,0x4040 / mtc1 / nop / mul.s f21,f21,f0). Those words become `jal pt_rage / daddu a0,s2,zero /
+ * lw v1,0xC(s2)` (v1 is read again at 0x00303EA0) and the mul.s takes $f0 from here: x1.5 for an enemy target in a
+ * guardian battle (guard_key, AIL_FREE keys too), else the vanilla x3. The attacker's own Rage (x1.5) stays. */
+__attribute__((section(".text.tail"), minsize)) float c_rage(u32 st)
+{
+    u32 B = RD32(BATTLE_PTR);
+    if (ptr_ok(st) && (RD16(st) & 4u) && P->magic == PMAGIC && P->enable && ptr_ok(B) && B == P->battle &&
+        guard_key(P->key)) return 1.5f;
+    return 3.f;
 }
 
 static u32 cnt_get(u32 st, u32 k) { u32 b = RD8(st + 0x29 + (k >> 1)); return (k & 1) ? b >> 4 : b & 0xFu; }
@@ -2179,6 +2193,8 @@ __asm__(".section .text\n.globl pt_dekx\n.type pt_dekx, @function\n.set noreorde
    poison checks 0x002DC130 after an action. sq/lq saves. */
 __asm__(".section .text.tail\n.globl pt_psndmg\n.type pt_psndmg, @function\n.set noreorder\npt_psndmg:\naddiu $sp, $sp, -0xA0\nsw $ra, 0x90($sp)\n.word 0x7FB00000\n.word 0x7FB10010\n.word 0x7FB20020\n.word 0x7FB30030\n.word 0x7FB40040\n.word 0x7FB50050\n.word 0x7FB60060\n.word 0x7FB70070\n.word 0x7FBE0080\njal c_psndmg\nnop\n.word 0x7BB00000\n.word 0x7BB10010\n.word 0x7BB20020\n.word 0x7BB30030\n.word 0x7BB40040\n.word 0x7BB50050\n.word 0x7BB60060\n.word 0x7BB70070\n.word 0x7BBE0080\nlw $ra, 0x90($sp)\njr $ra\naddiu $sp, $sp, 0xA0\n.set reorder\n.previous\n");
 __asm__(".section .text.tail\n.globl pt_psnst\n.type pt_psnst, @function\n.set noreorder\npt_psnst:\naddiu $sp, $sp, -0xA0\nsw $ra, 0x90($sp)\n.word 0x7FB00000\n.word 0x7FB10010\n.word 0x7FB20020\n.word 0x7FB30030\n.word 0x7FB40040\n.word 0x7FB50050\n.word 0x7FB60060\n.word 0x7FB70070\n.word 0x7FBE0080\njal c_psnst\nnop\n.word 0x7BB00000\n.word 0x7BB10010\n.word 0x7BB20020\n.word 0x7BB30030\n.word 0x7BB40040\n.word 0x7BB50050\n.word 0x7BB60060\n.word 0x7BB70070\n.word 0x7BBE0080\nlw $ra, 0x90($sp)\njr $ra\naddiu $sp, $sp, 0xA0\n.set reorder\n.previous\n");
+/* guardian Rage damage taken: pt_rage = jal at 0x00303E90 (damage calc, target Rage x3), result in $f0. sq/lq saves. */
+__asm__(".section .text.tail\n.globl pt_rage\n.type pt_rage, @function\n.set noreorder\npt_rage:\naddiu $sp, $sp, -0xA0\nsw $ra, 0x90($sp)\n.word 0x7FB00000\n.word 0x7FB10010\n.word 0x7FB20020\n.word 0x7FB30030\n.word 0x7FB40040\n.word 0x7FB50050\n.word 0x7FB60060\n.word 0x7FB70070\n.word 0x7FBE0080\njal c_rage\nnop\n.word 0x7BB00000\n.word 0x7BB10010\n.word 0x7BB20020\n.word 0x7BB30030\n.word 0x7BB40040\n.word 0x7BB50050\n.word 0x7BB60060\n.word 0x7BB70070\n.word 0x7BBE0080\nlw $ra, 0x90($sp)\njr $ra\naddiu $sp, $sp, 0xA0\n.set reorder\n.previous\n");
 /* the two entry words of 0x00301CA0 (addiu sp,-0x20 / sd ra,0x10(sp); here sq: same slot, 16-aligned, ld reads its low 64 bits), then on at 0x00301CA8 */
 __asm__(".section .text\n.globl pt_has_orig\n.type pt_has_orig, @function\n.set noreorder\npt_has_orig:\n.word 0x27BDFFE0\n.word 0x7FBF0010\n.word 0x080C072A\nnop\n.set reorder\n.previous\n");
 

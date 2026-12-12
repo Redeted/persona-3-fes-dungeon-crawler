@@ -4,10 +4,8 @@ A gameplay mod for **Shin Megami Tensei: Persona 3 FES** (PS2, USA) that turns T
 Shin Megami Tensei first-person grid dungeon crawler with a moon-phase cycle, and replaces the battle turn order with an
 SMT-style **Press Turn** system, with rebalanced game mechanics and enemies. It comes as a single pnach for PCSX2.
 
-> The Journey has been played from start to finish with the mod, but bug reports with savestates are still welcome.
-> The Answer is now playable, game balance is pending; the Monad block has not been tested.
->
-> Current version: **v0.2.3** ([Releases](../../releases)).
+> The Journey (Monad block included) and The Answer have both been played from start to finish with the mod, but bug
+> reports with savestates are still welcome.
 
 <p align="center">
   <img src="1.png" alt="Yabbashah in first person" width="49%">
@@ -16,6 +14,10 @@ SMT-style **Press Turn** system, with rebalanced game mechanics and enemies. It 
 <p align="center">
   <img src="3.png" alt="Harabah" width="49%">
   <img src="4.png" alt="Thebel under a Dim Moon" width="49%">
+</p>
+<p align="center">
+  <img src="5.png" alt="The Abyss of Time (Ptolomea) under a total eclipse" width="49%">
+  <img src="6.png" alt="Ptolomea under a 3/8 eclipse" width="49%">
 </p>
 
 ## Features
@@ -28,11 +30,16 @@ SMT-style **Press Turn** system, with rebalanced game mechanics and enemies. It 
   request healing), wherever they stand. Up/Down choose, Cross talks, Circle closes. A KO'd ally is greyed out.
   Party orders are disabled in Tartarus.
 - **HUD:** a moon panel and a direction bar at the top left, and the minimap at the top right with a compass.
-- **Battle stages as the sky:** each block (Thebel, Arqa, Yabbashah, Tziah, Harabah, Adamah) shows its battle
-  arena as a backdrop around the dungeon, animated like in battle.
+- **Battle stages as the sky:** each block (Thebel, Arqa, Yabbashah, Tziah, Harabah, Adamah, Monad) shows its
+  battle arena as a backdrop around the dungeon, animated like in battle.
 - **Step encounters:** Randomized. The full party joins every battle.
 - The first Tartarus night (4/20, the tutorial) and each block's fixed dead-end floors stay vanilla.
   Story events in Tartarus use the game's own camera.
+
+### The Answer: the Abyss of Time
+- The Abyss plays like Tartarus: first person, grid movement, HUD, step encounters and the same moon cycle, shown as
+  an eclipse.
+- Each area shows its battle arena as a backdrop. Pits work as guided exits.
 
 ### Moon phases
 The moon advances every 16 steps through 16 phases (DIM, 1/8 ... 7/8, BRIGHT, 7/8 ... 1/8):
@@ -52,10 +59,9 @@ The moon advances every 16 steps through 16 phases (DIM, 1/8 ... 7/8, BRIGHT, 7/
 - **Buffs:** -kaja/-nda effects stack up to ±3 and recasting at the cap refreshes the duration. Arrows
   show the stacks on the enemy target panel and next to the party portraits. The enemy target panel is always shown.
 - **Ailments:** chance based on Luck and the skill's rate. Guardians are no longer immune to mental
-  ailments.
+  ailments. An enraged guardian stays enraged for one turn and takes x1.5 damage (vanilla x3).
 - **New Game and New Game+:** start on HARD (the only difficulty offered).
-- **No more Tired:** A modified version of [Cooper941](https://gamebanana.com/mods/472059)'s cheat.
-- **Every party member is controllable:** Modified version extracted from [here](https://pastebin.com/S2Vj47J6).
+
 
 ## Requirements
 - **Persona 3 FES, USA (SLUS-21621, CRC 94A82AAA).** Other regions, the original Persona 3 and Persona 3
@@ -76,14 +82,15 @@ mod code in memory and can crash after an update.
 
 **Uninstalling:** delete the file. Your saves are normal game saves.
 
-## Compatibility
+## Compatibility and included mods
 - **HD texture packs:** compatible (the mod never touches textures).
-- **[Manual Inheritance Mod](https://gamebanana.com/mods/531295):** worked in testing, but only with a custom install that moves its code out of the game's
-  heap; the regular install with Aemulus Manager has not been tested with this mod.
-- Avoid other cheats that change Tartarus, the camera or battle turns.
+- **No more Tired:** By [Cooper941](https://gamebanana.com/mods/472059).
+- **Every party member is controllable:** Custom build, original by [TGE](https://pastebin.com/S2Vj47J6).
+- **Manual Skill Inheritance:** Own implementation, modelled on [teolicht](https://gamebanana.com/mods/531295)'s mod.
+- Other mods are not supported and may crash the game at random.
 
 ## Building from source
-The pnach is generated from the C modules (`fpcam`, `gridb`, `pturn`, `bdrop`) and the Python tables in `tools/`.
+The pnach is generated from the C modules (`fpcam`, `gridb`, `pturn`, `bdrop`, `fusion`) and the Python tables in `tools/`.
 See [BUILDING.md](BUILDING.md).
 
 ## Credits
@@ -91,7 +98,7 @@ See [BUILDING.md](BUILDING.md).
 - **Original game:** ATLUS.
 - **Direction and playtesting:** Redeted.
 - **Tools, EE modules and patches:** Claude (Anthropic), via Claude Code.
-- **Included mods:** No More Tired by [Cooper941](https://gamebanana.com/mods/472059) and the controllable party members cheat ([source](https://pastebin.com/S2Vj47J6)), both modified.
+- **Included mods:** No More Tired by [Cooper941](https://gamebanana.com/mods/472059). Controllable party members cheat by [TGE](https://pastebin.com/S2Vj47J6). Fusion skill picker modelled on the Manual Inheritance Mod by [teolicht](https://gamebanana.com/mods/531295).
 
 ## Legal
 
