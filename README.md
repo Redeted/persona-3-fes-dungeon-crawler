@@ -2,7 +2,7 @@
 
 A gameplay mod for **Shin Megami Tensei: Persona 3 FES** (PS2, USA) that turns Tartarus into a
 Shin Megami Tensei first-person grid dungeon crawler with a moon-phase cycle, and replaces the battle turn order with an
-SMT-style **Press Turn** system, with rebalanced game mechanics and enemies. It comes as a single pnach for PCSX2.
+SMT-style **Press Turn** system, with rebalanced game mechanics and enemies.
 
 > The Journey (Monad block included) and The Answer have both been played from start to finish with the mod, but bug
 > reports with savestates are still welcome.
@@ -81,6 +81,25 @@ You can start from a new game or load any memory card save (the moon starts at D
 mod code in memory and can crash after an update.
 
 **Uninstalling:** delete the file. Your saves are normal game saves.
+
+### ISO patcher (your own copy)
+Instead of the pnach, you can patch the mod into your own disc image with the `.xdelta` file from the
+[Releases](../../releases) page. The patched ISO boots with the mod built in, without cheats.
+
+In theory, this should work on real hardware, but I don't have one to test it, so it remains untested.
+
+1. Dump your own **Persona 3 FES USA (SLUS-21621)** disc to an ISO and keep it unmodified
+   (MD5 `4b16317a11f3089090748b7eca2acbaf`). The patch does not apply to other regions or already patched images.
+2. Get [xdelta3](https://github.com/jmacd/xdelta-gpl/releases) and download `P3FES_Tartarus.xdelta`.
+3. Apply it (a new file is written, your ISO is not changed):
+   ```
+   xdelta3 -d -s "Persona 3 FES (USA).iso" P3FES_Tartarus.xdelta "Persona 3 FES Tartarus.iso"
+   ```
+4. Play the new ISO. On PCSX2, do not install the pnach as well (the patched ISO has a different CRC, so the pnach
+   does not load with it), and savestates made with the unpatched ISO cannot be used. Memory card saves work with
+   both.
+
+**Updating:** apply the new version's patch to your original, unpatched ISO (patches do not stack).
 
 ## Compatibility and included mods
 - **HD texture packs:** compatible (the mod never touches textures).
